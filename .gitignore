@@ -1,0 +1,18 @@
+# Build output
+dist/
+terraform-provider-kiri
+*.exe
+
+# Terraform working files from trying the examples
+.terraform/
+.terraform.lock.hcl
+*.tfstate
+*.tfstate.*
+crash.log
+*.tfvars
+
+# Editors
+.idea/
+.vscode/
+*.swp
+.DS_Store
