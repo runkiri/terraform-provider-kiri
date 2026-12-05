@@ -1,0 +1,46 @@
+---
+page_title: "Kiri Provider"
+description: |-
+  Add clusters to Kiri Cloud and set who can open them from a Terraform file.
+---
+
+# Kiri Provider
+
+{{ .Description | trimspace }}
+
+## How a cluster joins Kiri
+
+1. `kiri_cluster` makes the cluster in Kiri. It waits there, with a **join code** that works once, for 24 hours.
+2. The Kiri agent is installed into the cluster with that code, usually with HashiCorp's `helm_release`.
+3. The agent joins and reports. From then on it keeps its own token in the cluster, and the cluster shows as
+   `connected`. If the code runs out first, the next `terraform apply` makes a new one.
+
+The [Connect a cluster](guides/connect-a-cluster) guide has the whole configuration.
+
+## What it doesn't do
+
+- It doesn't build clusters: use your cloud's provider for that and hand the result to `kiri_cluster`.
+- It doesn't write Kubernetes RBAC. A binding says who may do what in Kiri; Kiri's agent in each cluster writes
+  the matching roles and bindings there.
+- It doesn't touch access Kiri doesn't own, such as your cloud's IAM or RBAC written by hand.
+
+## Managed by Terraform
+
+Everything the provider makes is marked as kept in Terraform. The Kiri dashboard shows those clusters, projects,
+roles and bindings with "Managed by Terraform" and offers no buttons to change them, so nobody makes a change by
+hand that the next apply would undo. Kiri Cloud's API still accepts changes; Terraform sees them on its next plan.
+
+## Authentication
+
+The provider uses a **team API token** (`ks_...`), made on the Kiri dashboard by a team admin or owner. A token
+acts in the team it was made in. Kiri CLI sign-in tokens don't work here.
+
+Keep the token out of the configuration: set `KIRI_TOKEN` in the environment, or pass it from a secret store.
+
+{{ if .HasExample -}}
+## Example Usage
+
+{{ tffile .ExampleFile }}
+{{- end }}
+
+{{ .SchemaMarkdown | trimspace }}

@@ -1,0 +1,35 @@
+---
+page_title: "Connect a cluster"
+subcategory: ""
+description: |-
+  Add a Kubernetes cluster to Kiri and install its agent in one apply.
+---
+
+# Connect a cluster
+
+This configuration adds an existing Kubernetes cluster to Kiri in one `terraform apply`:
+
+1. `kiri_cluster` makes a waiting cluster and returns its join code.
+2. `helm_release` installs the Kiri agent with that code, from the chart address `kiri_team` gives.
+3. The `kiri_cluster` data source with `wait_for_connection` waits until the agent has joined, so anything after
+   it in the configuration runs on a connected cluster.
+
+The agent needs to reach Kiri Cloud over HTTPS (port 443) from inside the cluster. Nothing has to reach the
+cluster from outside.
+
+{{ tffile "examples/cluster-with-helm/main.tf" }}
+
+## The join code
+
+- It works **once** and for **24 hours**. `terraform apply` shows it as sensitive and keeps it in the state, so
+  treat the state as a secret, as you would for any provider that returns credentials.
+- If the code runs out before the agent joins, the cluster shows as `expired` and the next `terraform apply` makes
+  a new code; `helm_release` passes it to the agent.
+- Once the agent has joined it keeps its own token in the cluster. The code is then spent, and changing it does
+  nothing.
+- An imported cluster has no code in the state.
+
+## Removing a cluster
+
+`terraform destroy` uninstalls the agent (the `helm_release`) and then removes the cluster from Kiri, together
+with the bindings and project shares on it. The Kubernetes cluster itself, and its workloads, are left alone.
