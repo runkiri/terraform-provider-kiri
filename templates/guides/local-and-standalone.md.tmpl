@@ -1,0 +1,18 @@
+---
+page_title: "Local Clusters and Standalone Nodes"
+subcategory: "Guides"
+description: |-
+  Boot local Kiri Linux Kubernetes clusters on macOS/Linux and configure standalone Kiri Linux nodes directly over mTLS :7443 with no Fleet server required.
+---
+
+# Local Clusters and Standalone Nodes
+
+You do not need a `kiri-fleetd` controller to use `runkiri/kiri`. Leave the `provider "kiri" {}` block empty to run local clusters or talk directly to nodes over mTLS `:7443`.
+
+## Local Cluster (`kiri_local_cluster`)
+
+{{ tffile "examples/local/main.tf" }}
+
+## Standalone Node over Direct mTLS `:7443`
+
+{{ tffile "examples/standalone-node/main.tf" }}

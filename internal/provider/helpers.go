@@ -3,86 +3,145 @@ package provider
 import (
 	"context"
 	"fmt"
-	"strconv"
+	"sort"
 	"strings"
+	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/types"
-	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
+
+	"github.com/runkiri/terraform-provider-kiri/internal/nodeclient"
 )
 
-// clientFrom takes the configured client out of a resource's or data source's ProviderData. It is nil before the
-// provider is configured (Terraform validates configuration first), which callers allow.
-func clientFrom(data any, diags *diag.Diagnostics) *Client {
-	if data == nil {
+func providerDataFrom(raw any, diags *diag.Diagnostics) *ProviderData {
+	if raw == nil {
 		return nil
 	}
-	pd, ok := data.(*providerData)
+	pd, ok := raw.(*ProviderData)
 	if !ok {
-		diags.AddError("Unexpected provider data", fmt.Sprintf("Expected *providerData, got %T. Please report this to the provider's maintainers.", data))
+		diags.AddError("Unexpected provider data type", fmt.Sprintf("Expected *ProviderData, got %T", raw))
 		return nil
 	}
-	return pd.client
+	return pd
 }
 
-// parseID reads a numeric id kept as a string in Terraform.
-func parseID(s, what string) (int64, error) {
-	id, err := strconv.ParseInt(strings.TrimSpace(s), 10, 64)
-	if err != nil || id <= 0 {
-		return 0, fmt.Errorf("%q isn't a %s id: Kiri's %s ids are whole numbers, as shown on the dashboard and in the address bar", s, what, what)
+func mapToStringMap(ctx context.Context, m types.Map, diags *diag.Diagnostics) map[string]string {
+	if m.IsNull() || m.IsUnknown() {
+		return map[string]string{}
 	}
-	return id, nil
+	out := make(map[string]string)
+	diags.Append(m.ElementsAs(ctx, &out, false)...)
+	return out
 }
 
-func idString(id int64) types.String { return types.StringValue(strconv.FormatInt(id, 10)) }
+func stringMapToTF(ctx context.Context, m map[string]string, diags *diag.Diagnostics) types.Map {
+	if m == nil {
+		m = map[string]string{}
+	}
+	val, d := types.MapValueFrom(ctx, types.StringType, m)
+	diags.Append(d...)
+	return val
+}
 
-func strOrNull(p *string) types.String {
+func listToStringSlice(ctx context.Context, l types.List, diags *diag.Diagnostics) []string {
+	if l.IsNull() || l.IsUnknown() {
+		return []string{}
+	}
+	var out []string
+	diags.Append(l.ElementsAs(ctx, &out, false)...)
+	return out
+}
+
+func setToStringSlice(ctx context.Context, s types.Set, diags *diag.Diagnostics) []string {
+	if s.IsNull() || s.IsUnknown() {
+		return []string{}
+	}
+	var out []string
+	diags.Append(s.ElementsAs(ctx, &out, false)...)
+	sort.Strings(out)
+	return out
+}
+
+func stringSliceToList(ctx context.Context, s []string, diags *diag.Diagnostics) types.List {
+	if s == nil {
+		s = []string{}
+	}
+	val, d := types.ListValueFrom(ctx, types.StringType, s)
+	diags.Append(d...)
+	return val
+}
+
+func stringSliceToSet(ctx context.Context, s []string, diags *diag.Diagnostics) types.Set {
+	if s == nil {
+		s = []string{}
+	}
+	val, d := types.SetValueFrom(ctx, types.StringType, s)
+	diags.Append(d...)
+	return val
+}
+
+func stringPtrValue(p *string) types.String {
 	if p == nil || *p == "" {
 		return types.StringNull()
 	}
 	return types.StringValue(*p)
 }
 
-func labelsValue(ctx context.Context, m map[string]string, diags *diag.Diagnostics) types.Map {
-	if m == nil {
-		m = map[string]string{}
+func parseDurationOrDefault(raw types.String, fallback time.Duration) (time.Duration, error) {
+	if raw.IsNull() || raw.IsUnknown() || strings.TrimSpace(raw.ValueString()) == "" {
+		return fallback, nil
 	}
-	v, d := types.MapValueFrom(ctx, types.StringType, m)
-	diags.Append(d...)
-	return v
-}
-
-func stringMap(ctx context.Context, v types.Map, diags *diag.Diagnostics) map[string]string {
-	out := map[string]string{}
-	if v.IsNull() || v.IsUnknown() {
-		return out
+	d, err := time.ParseDuration(strings.TrimSpace(raw.ValueString()))
+	if err != nil {
+		return 0, fmt.Errorf("invalid duration %q: %w", raw.ValueString(), err)
 	}
-	diags.Append(v.ElementsAs(ctx, &out, false)...)
-	return out
-}
-
-func stringList(ctx context.Context, v types.List, diags *diag.Diagnostics) []string {
-	out := []string{}
-	if v.IsNull() || v.IsUnknown() {
-		return out
+	if d <= 0 {
+		return 0, fmt.Errorf("duration must be positive, got %q", raw.ValueString())
 	}
-	diags.Append(v.ElementsAs(ctx, &out, false)...)
-	return out
+	return d, nil
 }
 
-func stringSet(ctx context.Context, v types.Set, diags *diag.Diagnostics) []string {
-	out := []string{}
-	if v.IsNull() || v.IsUnknown() {
-		return out
+func waitUntil(ctx context.Context, timeout, interval time.Duration, check func(ctx context.Context) (bool, error)) error {
+	deadline := time.Now().Add(timeout)
+	for {
+		done, err := check(ctx)
+		if err != nil {
+			return err
+		}
+		if done {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("timed out after %s", timeout)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(interval):
+		}
 	}
-	diags.Append(v.ElementsAs(ctx, &out, false)...)
-	return out
 }
 
-// apiFailed adds an error for a failed call, in plain words.
-func apiFailed(diags *diag.Diagnostics, doing string, err error) {
-	diags.AddError("Couldn't "+doing, err.Error())
+type nodeConnectionAttrs struct {
+	Endpoint      types.String
+	CACertPEM     types.String
+	ClientCertPEM types.String
+	ClientKeyPEM  types.String
+	CAFile        types.String
+	ClientCert    types.String
+	ClientKey     types.String
+	ServerName    types.String
 }
 
-// objectAsOptions reads nested attributes into a model; unknown and null values stay as they are.
-var objectAsOptions = basetypes.ObjectAsOptions{}
+func buildNodeClient(a nodeConnectionAttrs) (*nodeclient.Client, error) {
+	return nodeclient.New(nodeclient.Config{
+		Endpoint:      a.Endpoint.ValueString(),
+		CACertPEM:     a.CACertPEM.ValueString(),
+		ClientCertPEM: a.ClientCertPEM.ValueString(),
+		ClientKeyPEM:  a.ClientKeyPEM.ValueString(),
+		CAFile:        a.CAFile.ValueString(),
+		ClientCert:    a.ClientCert.ValueString(),
+		ClientKey:     a.ClientKey.ValueString(),
+		ServerName:    a.ServerName.ValueString(),
+	})
+}

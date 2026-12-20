@@ -1,144 +1,194 @@
-// Package provider is the Kiri Terraform provider: it adds clusters to Kiri Cloud and sets who can open them, from
-// a Terraform file instead of the dashboard. It doesn't build clusters, write Kubernetes RBAC itself or touch access
-// Kiri doesn't own: a cluster joins Kiri when its agent connects with the join code kiri_cluster returns.
 package provider
 
 import (
 	"context"
+	"fmt"
 	"os"
+	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
-	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/provider"
 	"github.com/hashicorp/terraform-plugin-framework/provider/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+
+	"github.com/runkiri/terraform-provider-kiri/internal/fleetclient"
 )
 
-// Address is the provider's source address on the Terraform Registry. The GitHub organisation that publishes it is
-// named here and nowhere else in the Go code (scripts/set-org.sh changes it everywhere, docs and examples included).
+// Address is the canonical Terraform Registry address of the provider.
 const Address = "registry.terraform.io/runkiri/kiri"
 
-var _ provider.Provider = (*kiriProvider)(nil)
+var _ provider.Provider = (*KiriProvider)(nil)
 
-type kiriProvider struct {
+type KiriProvider struct {
 	version string
 }
 
-// New returns the provider factory for providerserver.Serve and the tests.
-func New(version string) func() provider.Provider {
-	return func() provider.Provider { return &kiriProvider{version: version} }
-}
-
 type providerModel struct {
-	Token    types.String `tfsdk:"token"`
-	Team     types.String `tfsdk:"team"`
-	Endpoint types.String `tfsdk:"endpoint"`
-	CAFile   types.String `tfsdk:"ca_file"`
+	FleetURL                types.String `tfsdk:"fleet_url"`
+	FleetToken              types.String `tfsdk:"fleet_token"`
+	FleetCAFingerprint      types.String `tfsdk:"fleet_ca_fingerprint"`
+	FleetCAFile             types.String `tfsdk:"fleet_ca_file"`
+	FleetCAPEM              types.String `tfsdk:"fleet_ca_pem"`
+	FleetInsecureSkipVerify types.Bool   `tfsdk:"fleet_insecure_skip_verify"`
+	KirictlPath             types.String `tfsdk:"kirictl_path"`
 }
 
-// providerData is what Configure hands every resource and data source.
-type providerData struct {
-	client *Client
-	team   Team
+// ProviderData is handed to every resource and data source.
+type ProviderData struct {
+	Fleet       *fleetclient.Client
+	FleetErr    error
+	KirictlPath string
+	UserAgent   string
 }
 
-func (p *kiriProvider) Metadata(_ context.Context, _ provider.MetadataRequest, resp *provider.MetadataResponse) {
+func (d *ProviderData) RequireFleet() (*fleetclient.Client, error) {
+	if d == nil {
+		return nil, fmt.Errorf("provider was not configured")
+	}
+	if d.Fleet != nil {
+		return d.Fleet, nil
+	}
+	if d.FleetErr != nil {
+		return nil, d.FleetErr
+	}
+	return nil, fmt.Errorf("fleet_url (or KIRI_FLEET_URL) and fleet_token (or KIRI_FLEET_TOKEN) must be configured to use Kiri Fleet resources")
+}
+
+// New returns a provider constructor bound to the build version.
+func New(version string) func() provider.Provider {
+	return func() provider.Provider {
+		return &KiriProvider{version: version}
+	}
+}
+
+func (p *KiriProvider) Metadata(_ context.Context, _ provider.MetadataRequest, resp *provider.MetadataResponse) {
 	resp.TypeName = "kiri"
 	resp.Version = p.version
 }
 
-func (p *kiriProvider) Schema(_ context.Context, _ provider.SchemaRequest, resp *provider.SchemaResponse) {
+func (p *KiriProvider) Schema(_ context.Context, _ provider.SchemaRequest, resp *provider.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "Add clusters to Kiri Cloud and set who can open them from a Terraform file instead of the dashboard. " +
-			"A cluster joins Kiri when its Kiri agent connects: `kiri_cluster` makes a waiting cluster and returns a one-time join code, " +
-			"which HashiCorp's `helm_release` passes to the agent chart. The provider doesn't build clusters, write Kubernetes RBAC itself, " +
-			"or touch access Kiri doesn't own.\n\n" +
-			"Everything the provider makes is marked as managed by Terraform, and the Kiri dashboard shows it read-only, " +
-			"so nobody makes a change by hand that the next apply would undo.",
+		MarkdownDescription: "Deploy and manage Kiri Linux local clusters, standalone nodes over mTLS `:7443`, cloud bootstrap user-data (Hetzner, AWS, GCP, DigitalOcean, Azure, Proxmox), and Kiri Fleet (`kiri-fleetd`) multi-cloud HA Kubernetes clusters.",
 		Attributes: map[string]schema.Attribute{
-			"token": schema.StringAttribute{
-				MarkdownDescription: "A team API token (`ks_...`), made on the Kiri dashboard by a team admin or owner. Defaults to the `KIRI_TOKEN` environment variable. Kiri CLI sign-in tokens don't work here.",
+			"fleet_url": schema.StringAttribute{
+				Optional:            true,
+				MarkdownDescription: "Base URL of the `kiri-fleetd` controller (for example `https://fleet.example.com:8443`). Can also be set via `KIRI_FLEET_URL`. Only required for `kiri_fleet_*` resources and data sources.",
+			},
+			"fleet_token": schema.StringAttribute{
 				Optional:            true,
 				Sensitive:           true,
+				MarkdownDescription: "Bearer API token (admin or operator) for `kiri-fleetd`. Can also be set via `KIRI_FLEET_TOKEN`.",
 			},
-			"team": schema.StringAttribute{
-				MarkdownDescription: "The team's slug (or numeric id). An API token acts in the team it was made in; when this is set the provider checks it is that team. Defaults to the `KIRI_TEAM` environment variable, else the token's team.",
+			"fleet_ca_fingerprint": schema.StringAttribute{
 				Optional:            true,
+				MarkdownDescription: "64-character lowercase SHA-256 hex fingerprint pinning the `kiri-fleetd` TLS certificate (recommended for self-signed Fleet CAs). Can also be set via `KIRI_FLEET_CA_FP`.",
 			},
-			"endpoint": schema.StringAttribute{
-				MarkdownDescription: "Kiri Cloud's API address. Defaults to the `KIRI_ENDPOINT` environment variable, else `" + DefaultEndpoint + "`. Plain `http://` is accepted only for this computer.",
+			"fleet_ca_file": schema.StringAttribute{
 				Optional:            true,
+				MarkdownDescription: "Path to a PEM-encoded CA certificate bundle used to verify `kiri-fleetd`. Can also be set via `KIRI_FLEET_CA_FILE`.",
 			},
-			"ca_file": schema.StringAttribute{
-				MarkdownDescription: "A PEM file of extra certificate authorities to trust, for a Kiri Cloud with its own certificate authority (a private or development copy). The system's authorities are always trusted too. Defaults to the `KIRI_CA_FILE` environment variable.",
+			"fleet_ca_pem": schema.StringAttribute{
 				Optional:            true,
+				MarkdownDescription: "Inline PEM-encoded CA certificate used to verify `kiri-fleetd`. Can also be set via `KIRI_FLEET_CA_PEM`.",
+			},
+			"fleet_insecure_skip_verify": schema.BoolAttribute{
+				Optional:            true,
+				MarkdownDescription: "Skip TLS verification for `kiri-fleetd` (only for local development; prefer `fleet_ca_fingerprint` or `fleet_ca_file`). Can also be set via `KIRI_FLEET_INSECURE=1`.",
+			},
+			"kirictl_path": schema.StringAttribute{
+				Optional:            true,
+				MarkdownDescription: "Path to the `kirictl` binary used by `kiri_local_cluster`. Defaults to `kirictl` on `PATH` or `KIRI_CTL_PATH`.",
 			},
 		},
 	}
 }
 
-func (p *kiriProvider) Configure(ctx context.Context, req provider.ConfigureRequest, resp *provider.ConfigureResponse) {
+func (p *KiriProvider) Configure(ctx context.Context, req provider.ConfigureRequest, resp *provider.ConfigureResponse) {
 	var cfg providerModel
 	resp.Diagnostics.Append(req.Config.Get(ctx, &cfg)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	for name, v := range map[string]types.String{"token": cfg.Token, "team": cfg.Team, "endpoint": cfg.Endpoint, "ca_file": cfg.CAFile} {
-		if v.IsUnknown() {
-			resp.Diagnostics.AddAttributeError(path.Root(name), "Unknown "+name,
-				"The provider's "+name+" isn't known until apply, but the provider needs it to plan. Set it from a value known at plan time, or with its environment variable.")
+
+	fleetURL := stringOrEnv(cfg.FleetURL, "KIRI_FLEET_URL")
+	fleetToken := stringOrEnv(cfg.FleetToken, "KIRI_FLEET_TOKEN")
+	fleetCAFP := stringOrEnv(cfg.FleetCAFingerprint, "KIRI_FLEET_CA_FP")
+	fleetCAFile := stringOrEnv(cfg.FleetCAFile, "KIRI_FLEET_CA_FILE")
+	fleetCAPEM := stringOrEnv(cfg.FleetCAPEM, "KIRI_FLEET_CA_PEM")
+	kirictlPath := stringOrEnv(cfg.KirictlPath, "KIRI_CTL_PATH")
+	if kirictlPath == "" {
+		kirictlPath = "kirictl"
+	}
+
+	insecure := false
+	if !cfg.FleetInsecureSkipVerify.IsNull() && !cfg.FleetInsecureSkipVerify.IsUnknown() {
+		insecure = cfg.FleetInsecureSkipVerify.ValueBool()
+	} else if v := strings.ToLower(strings.TrimSpace(os.Getenv("KIRI_FLEET_INSECURE"))); v == "1" || v == "true" {
+		insecure = true
+	}
+
+	ua := fmt.Sprintf("terraform-provider-kiri/%s", p.version)
+	data := &ProviderData{
+		KirictlPath: kirictlPath,
+		UserAgent:   ua,
+	}
+
+	if fleetURL != "" || fleetToken != "" {
+		client, err := fleetclient.New(fleetclient.Config{
+			Endpoint:           fleetURL,
+			Token:              fleetToken,
+			CAFingerprint:      fleetCAFP,
+			CAFile:             fleetCAFile,
+			CAPEM:              fleetCAPEM,
+			InsecureSkipVerify: insecure,
+			UserAgent:          ua,
+		})
+		if err != nil {
+			// If the user explicitly set fleet_url or fleet_token in config, surface the error right away.
+			if (!cfg.FleetURL.IsNull() && !cfg.FleetURL.IsUnknown()) || (!cfg.FleetToken.IsNull() && !cfg.FleetToken.IsUnknown()) {
+				resp.Diagnostics.AddError("Invalid Kiri Fleet configuration", err.Error())
+				return
+			}
+			data.FleetErr = err
+		} else {
+			data.Fleet = client
 		}
 	}
-	if resp.Diagnostics.HasError() {
-		return
-	}
-	pick := func(v types.String, env string) string {
-		if !v.IsNull() && v.ValueString() != "" {
-			return v.ValueString()
-		}
-		return os.Getenv(env)
-	}
-	token := pick(cfg.Token, "KIRI_TOKEN")
-	if token == "" {
-		resp.Diagnostics.AddAttributeError(path.Root("token"), "No Kiri API token",
-			"Set token in the provider block or the KIRI_TOKEN environment variable to a team API token made on the Kiri dashboard.")
-		return
-	}
-	client, err := NewClient(ClientConfig{
-		Endpoint: pick(cfg.Endpoint, "KIRI_ENDPOINT"),
-		Token:    token,
-		CAFile:   pick(cfg.CAFile, "KIRI_CA_FILE"),
-		Version:  p.version,
-	})
-	if err != nil {
-		resp.Diagnostics.AddError("Can't set up the Kiri provider", err.Error())
-		return
-	}
-	team, err := client.ResolveTeam(ctx, pick(cfg.Team, "KIRI_TEAM"))
-	if err != nil {
-		resp.Diagnostics.AddError("Can't find the Kiri team", err.Error())
-		return
-	}
-	client.OrgID = team.ID
-	data := &providerData{client: client, team: team}
+
 	resp.DataSourceData = data
 	resp.ResourceData = data
 }
 
-func (p *kiriProvider) Resources(_ context.Context) []func() resource.Resource {
+func (p *KiriProvider) Resources(_ context.Context) []func() resource.Resource {
 	return []func() resource.Resource{
-		newClusterResource,
-		newAccessBindingResource,
-		newProjectResource,
-		newRoleResource,
+		NewLocalClusterResource,
+		NewNodeConfigResource,
+		NewFleetTokenResource,
+		NewFleetMachineApprovalResource,
+		NewFleetMachineConfigResource,
+		NewFleetClusterResource,
+		NewFleetUserResource,
 	}
 }
 
-func (p *kiriProvider) DataSources(_ context.Context) []func() datasource.DataSource {
+func (p *KiriProvider) DataSources(_ context.Context) []func() datasource.DataSource {
 	return []func() datasource.DataSource{
-		newTeamDataSource,
-		newClusterDataSource,
-		newRolesDataSource,
+		NewNodeUserdataDataSource,
+		NewNodeStatusDataSource,
+		NewNodeKubeconfigDataSource,
+		NewFleetDataSource,
+		NewFleetMachinesDataSource,
+		NewFleetClusterKubeconfigDataSource,
+		NewFleetMachineKiriConfigDataSource,
 	}
+}
+
+func stringOrEnv(v types.String, envKey string) string {
+	if !v.IsNull() && !v.IsUnknown() {
+		if s := strings.TrimSpace(v.ValueString()); s != "" {
+			return s
+		}
+	}
+	return strings.TrimSpace(os.Getenv(envKey))
 }

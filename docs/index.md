@@ -1,43 +1,33 @@
 ---
 page_title: "Kiri Provider"
 description: |-
-  Add clusters to Kiri Cloud and set who can open them from a Terraform file.
+  Deploy and manage Kiri Linux local clusters, standalone mTLS :7443 nodes, cloud bootstrap user-data (Hetzner, AWS, GCP, DigitalOcean, Azure, Proxmox), and Kiri Fleet multi-cloud HA Kubernetes clusters.
 ---
 
 # Kiri Provider
 
-Add clusters to Kiri Cloud and set who can open them from a Terraform file instead of the dashboard. A cluster joins Kiri when its Kiri agent connects: `kiri_cluster` makes a waiting cluster and returns a one-time join code, which HashiCorp's `helm_release` passes to the agent chart. The provider doesn't build clusters, write Kubernetes RBAC itself, or touch access Kiri doesn't own.
+The official unified Terraform provider for the **Kiri** ecosystem.
 
-Everything the provider makes is marked as managed by Terraform, and the Kiri dashboard shows it read-only, so nobody makes a change by hand that the next apply would undo.
+Today `runkiri/kiri` manages **Kiri Linux** everywhere without running manual CLI commands:
 
-## How a cluster joins Kiri
+- **Local clusters (`kiri_local_cluster`)**: create, scale, and destroy local Kiri Linux + Kubernetes clusters via `kirictl` (Docker, Kiri Runtime, OrbStack, or Podman).
+- **Cloud bootstrap user-data (`data.kiri_node_userdata`)**: generate verified `kiri.*` user-data (`kv`, `toml`, `base64`) and official Kiri Linux release image URLs (`cloud.raw.gz`, UEFI ISO, Azure VHD) for **Hetzner Cloud, AWS EC2, Google Cloud (GCP), DigitalOcean, Microsoft Azure, Proxmox VE, and bare metal**.
+- **Direct mTLS `:7443` node control (`kiri_node_config`, `data.kiri_node_status`, `data.kiri_node_kubeconfig`)**: push declarative `kiri.node/v1` config, stage A/B OS upgrades, and fetch kubeconfigs directly from standalone nodes with no Fleet server required.
+- **Kiri Fleet & HA clusters (`kiri_fleet_*`)**: mint CA-pinned join tokens (`kiri_fleet_token`), wait for newly booted cloud VMs to enroll (`data.kiri_fleet_machines`), approve/revoke machines (`kiri_fleet_machine_approval`), push declarative TOML (`kiri_fleet_machine_config`), create/scale/upgrade/delete WireGuard-meshed HA k3s + embedded etcd clusters (`kiri_fleet_cluster`), export kubeconfigs (`data.kiri_fleet_cluster_kubeconfig`), and manage Team RBAC users (`kiri_fleet_user`).
 
-1. `kiri_cluster` makes the cluster in Kiri. It waits there, with a **join code** that works once, for 24 hours.
-2. The Kiri agent is installed into the cluster with that code, usually with HashiCorp's `helm_release`.
-3. The agent joins and reports. From then on it keeps its own token in the cluster, and the cluster shows as
-   `connected`. If the code runs out first, the next `terraform apply` makes a new one.
-
-The [Connect a cluster](guides/connect-a-cluster) guide has the whole configuration.
-
-## What it doesn't do
-
-- It doesn't build clusters: use your cloud's provider for that and hand the result to `kiri_cluster`.
-- It doesn't write Kubernetes RBAC. A binding says who may do what in Kiri; Kiri's agent in each cluster writes
-  the matching roles and bindings there.
-- It doesn't touch access Kiri doesn't own, such as your cloud's IAM or RBAC written by hand.
-
-## Managed by Terraform
-
-Everything the provider makes is marked as kept in Terraform. The Kiri dashboard shows those clusters, projects,
-roles and bindings with "Managed by Terraform" and offers no buttons to change them, so nobody makes a change by
-hand that the next apply would undo. Kiri Cloud's API still accepts changes; Terraform sees them on its next plan.
+As Kiri Enterprise (hypervisor VMs, GPUs, vSAN, SDN), KiriFS storage, and Kiri Cloud ship, they will live under this same `runkiri/kiri` provider with optional configuration blocks.
 
 ## Authentication
 
-The provider uses a **team API token** (`ks_...`), made on the Kiri dashboard by a team admin or owner. A token
-acts in the team it was made in. Kiri CLI sign-in tokens don't work here.
+All provider arguments are **optional**:
 
-Keep the token out of the configuration: set `KIRI_TOKEN` in the environment, or pass it from a secret store.
+- **Local / standalone node / user-data only**: use an empty `provider "kiri" {}` block. No Fleet controller is needed.
+- **Kiri Fleet (`kiri_fleet_*`)**: set `fleet_url` (`KIRI_FLEET_URL`), `fleet_token` (`KIRI_FLEET_TOKEN`), and `fleet_ca_fingerprint` (`KIRI_FLEET_CA_FP`) or `fleet_ca_file` (`KIRI_FLEET_CA_FILE`).
+
+## Guides
+
+- [Deploy a Multi-Cloud Kiri Linux Cluster (Hetzner, AWS, GCP, DO, Azure, Proxmox)](guides/deploy-cloud-cluster)
+- [Local Clusters and Standalone mTLS Nodes](guides/local-and-standalone)
 
 ## Example Usage
 
@@ -45,15 +35,21 @@ Keep the token out of the configuration: set `KIRI_TOKEN` in the environment, or
 terraform {
   required_providers {
     kiri = {
-      source = "runkiri/kiri"
+      source  = "runkiri/kiri"
+      version = "~> 0.2.0"
     }
   }
 }
 
-# The token is a team API token made on the Kiri dashboard by a team admin or owner. Keep it out of the file:
-# set KIRI_TOKEN in the environment (and KIRI_TEAM, if you like the provider to check which team it acts in).
+# For local clusters, standalone mTLS nodes, or data.kiri_node_userdata,
+# all provider attributes are optional:
+# provider "kiri" {}
+
+# For Kiri Fleet (kiri-fleetd) multi-cloud clusters:
 provider "kiri" {
-  team = "acme"
+  fleet_url            = "https://fleet.example.com:8443" # or KIRI_FLEET_URL
+  fleet_token          = var.fleet_token                  # or KIRI_FLEET_TOKEN
+  fleet_ca_fingerprint = var.fleet_ca_fingerprint         # or KIRI_FLEET_CA_FP
 }
 ```
 
@@ -62,7 +58,10 @@ provider "kiri" {
 
 ### Optional
 
-- `ca_file` (String) A PEM file of extra certificate authorities to trust, for a Kiri Cloud with its own certificate authority (a private or development copy). The system's authorities are always trusted too. Defaults to the `KIRI_CA_FILE` environment variable.
-- `endpoint` (String) Kiri Cloud's API address. Defaults to the `KIRI_ENDPOINT` environment variable, else `https://edge.runkiri.com`. Plain `http://` is accepted only for this computer.
-- `team` (String) The team's slug (or numeric id). An API token acts in the team it was made in; when this is set the provider checks it is that team. Defaults to the `KIRI_TEAM` environment variable, else the token's team.
-- `token` (String, Sensitive) A team API token (`ks_...`), made on the Kiri dashboard by a team admin or owner. Defaults to the `KIRI_TOKEN` environment variable. Kiri CLI sign-in tokens don't work here.
+- `fleet_ca_file` (String) Path to a PEM-encoded CA certificate bundle used to verify `kiri-fleetd`. Can also be set via `KIRI_FLEET_CA_FILE`.
+- `fleet_ca_fingerprint` (String) 64-character lowercase SHA-256 hex fingerprint pinning the `kiri-fleetd` TLS certificate (recommended for self-signed Fleet CAs). Can also be set via `KIRI_FLEET_CA_FP`.
+- `fleet_ca_pem` (String) Inline PEM-encoded CA certificate used to verify `kiri-fleetd`. Can also be set via `KIRI_FLEET_CA_PEM`.
+- `fleet_insecure_skip_verify` (Boolean) Skip TLS verification for `kiri-fleetd` (only for local development; prefer `fleet_ca_fingerprint` or `fleet_ca_file`). Can also be set via `KIRI_FLEET_INSECURE=1`.
+- `fleet_token` (String, Sensitive) Bearer API token (admin or operator) for `kiri-fleetd`. Can also be set via `KIRI_FLEET_TOKEN`.
+- `fleet_url` (String) Base URL of the `kiri-fleetd` controller (for example `https://fleet.example.com:8443`). Can also be set via `KIRI_FLEET_URL`. Only required for `kiri_fleet_*` resources and data sources.
+- `kirictl_path` (String) Path to the `kirictl` binary used by `kiri_local_cluster`. Defaults to `kirictl` on `PATH` or `KIRI_CTL_PATH`.

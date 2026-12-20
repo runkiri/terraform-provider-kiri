@@ -1,116 +1,121 @@
-# Terraform provider for Kiri
+# Terraform Provider for Kiri (`runkiri/kiri`)
 
-Add Kubernetes clusters to [Kiri Cloud](https://runkiri.com) and set who can open them from a Terraform file
-instead of the dashboard.
+Official unified Terraform provider for **Kiri Linux** and **Kiri Fleet** (`kiri-fleetd`): deploy local clusters, configure standalone nodes over mTLS `:7443`, generate cloud bootstrap user-data, and create, scale, upgrade, and destroy multi-cloud HA Kubernetes clusters across **Hetzner Cloud, AWS EC2, Google Cloud (GCP), DigitalOcean, Microsoft Azure, Proxmox VE, and bare metal**.
 
-A cluster joins Kiri when its Kiri agent connects. `kiri_cluster` makes a waiting cluster and returns a one-time
-join code, which HashiCorp's `helm_release` passes to the agent chart. Roles, projects and access bindings are
-kept the same way, and Kiri's agent writes the matching Kubernetes RBAC in each cluster.
+- **Terraform Registry**: https://registry.terraform.io/providers/runkiri/kiri/latest
+- **Kiri Linux**: https://os.runkiri.com
+- **Deploy Docs**: https://docs.runkiri.com/kiri-linux/deploy/
 
-The provider doesn't build clusters, write Kubernetes RBAC itself, or touch access Kiri doesn't own.
-
-```terraform
-terraform {
-  required_providers {
-    kiri = { source = "runkiri/kiri" }
-    helm = { source = "hashicorp/helm", version = "~> 3.0" }
-  }
-}
-
-provider "kiri" {} # KIRI_TOKEN: a team API token
-
-data "kiri_team" "this" {}
-
-resource "kiri_cluster" "prod_eu" {
-  name   = "prod-eu"
-  labels = { env = "prod" }
-}
-
-resource "helm_release" "kiri_agent" {
-  name             = "kiri-agent"
-  namespace        = "kiri-system"
-  create_namespace = true
-  chart            = data.kiri_team.this.agent_chart
-  values = [yamlencode({
-    joinCode = kiri_cluster.prod_eu.join_code
-    apiURL   = data.kiri_team.this.agent_url
-  })]
-}
-
-resource "kiri_access_binding" "sre" {
-  subject = { kind = "group", name = "sre" }
-  role    = "operator"
-  scope   = { kind = "cluster", id = kiri_cluster.prod_eu.id }
-}
-```
-
-## What's in it
-
-| | |
-| --- | --- |
-| `kiri_cluster` | A cluster in Kiri, waiting for its agent, with a join code (once, 24 hours). |
-| `kiri_access_binding` | A person or group, a role, and a scope: the whole team, a cluster or a project. |
-| `kiri_project` | Namespaces across clusters, with the quota they share and optional network isolation. |
-| `kiri_role` | A role of the team's own, besides the built-in `viewer`, `operator` and `admin`. |
-| `kiri_team` (data) | The token's team, and where the agent chart is published. |
-| `kiri_cluster` (data) | A cluster by id or name; can wait for its agent to join. |
-| `kiri_roles` (data) | Every role in the team. |
-
-Everything the provider makes is marked as managed by Terraform, and the Kiri dashboard shows it read-only.
-
-The documentation is in [docs/](docs/), with two guides: [Connect a cluster](docs/guides/connect-a-cluster.md)
-and [Keep access in a file](docs/guides/access.md). Full examples are in [examples/](examples/).
-
-## Authentication
-
-Make a **team API token** on the Kiri dashboard (a team admin or owner can) and set it as `KIRI_TOKEN`. The
-provider acts in the token's team; set `team` (or `KIRI_TEAM`) to have it check that. `endpoint` (`KIRI_ENDPOINT`)
-and `ca_file` (`KIRI_CA_FILE`) are for a private copy of Kiri Cloud.
-
-## Building
-
-Go 1.25 or newer:
-
-```sh
-go build ./...
-make install     # into $GOPATH/bin
-make generate    # docs/ from the schema, templates/ and examples/
-```
-
-To try a local build, point Terraform at it with a `dev_overrides` block in `~/.terraformrc`:
+## Quick Start
 
 ```hcl
-provider_installation {
-  dev_overrides {
-    "runkiri/kiri" = "/path/to/go/bin"
+terraform {
+  required_providers {
+    kiri = {
+      source  = "runkiri/kiri"
+      version = "~> 0.2.0"
+    }
   }
-  direct {}
+}
+
+# Local cluster (no cloud account or Fleet controller needed)
+provider "kiri" {}
+
+resource "kiri_local_cluster" "dev" {
+  name           = "dev"
+  control_planes = 1
+  workers        = 2
+  runtime        = "kiri"
 }
 ```
 
-## Tests
+### Multi-Cloud Fleet & HA Cluster (Hetzner, AWS, GCP, DigitalOcean, Azure, Proxmox)
 
-`make test` runs the unit tests. The resource tests run the real `terraform` binary (or `tofu`, given as
-`TF_ACC_TERRAFORM_PATH`) against an in-memory Kiri Cloud, so they need no account.
+```hcl
+provider "kiri" {
+  fleet_url            = "https://fleet.example.com:8443" # or KIRI_FLEET_URL
+  fleet_token          = var.fleet_token                  # or KIRI_FLEET_TOKEN
+  fleet_ca_fingerprint = var.fleet_ca_fp                  # or KIRI_FLEET_CA_FP
+}
 
-`make testacc` runs the acceptance tests against a real Kiri Cloud. They make and remove clusters, roles, projects
-and bindings, so give them a team made for testing:
+resource "kiri_fleet_token" "prod" {
+  label        = "hetzner-prod"
+  labels       = { env = "prod", cloud = "hetzner" }
+  auto_approve = true
+  max_uses     = 5
+  ttl_secs     = 3600
+}
 
-```sh
-export KIRI_TOKEN=ks_...              # a token for the test team, made by an admin or owner
-export KIRI_TEAM=my-test-team         # optional
-make testacc
+# Boot cloud VMs passing kiri_fleet_token.prod.user_data (or user_data_base64 on Azure),
+# then wait for enrollment and form a WireGuard-meshed HA cluster:
+data "kiri_fleet_machines" "cp" {
+  labels   = { env = "prod", cloud = "hetzner" }
+  wait_for = 3
+}
+
+resource "kiri_fleet_cluster" "prod" {
+  name           = "prod"
+  control_plane  = data.kiri_fleet_machines.cp.ids
+  runtime_engine = "kiri"
+  ha_enabled     = true
+}
+
+data "kiri_fleet_cluster_kubeconfig" "prod" {
+  cluster = kiri_fleet_cluster.prod.name
+}
 ```
 
-With OpenTofu, also set `TF_ACC_PROVIDER_HOST=registry.opentofu.org` and `TF_ACC_PROVIDER_NAMESPACE=runkiri`.
+## Resources & Data Sources
+
+### Local & Standalone Kiri Linux (no Fleet required)
+| Name | Kind | Purpose |
+| --- | --- | --- |
+| `kiri_local_cluster` | Resource | Create, scale (`join`/`leave`), and destroy local Kiri Linux + Kubernetes clusters via `kirictl`. |
+| `kiri_node_config` | Resource | Push `kiri.node/v1` config and stage A/B OS upgrades directly over mTLS `:7443`. |
+| `kiri_node_userdata` | Data source | Pure local generator for Kiri Linux cloud `user_data` (`kv`, `toml`, `base64`) and official release image URLs (`cloud.raw.gz`, UEFI ISO, Azure VHD). |
+| `kiri_node_status` | Data source | Query live `NodeStatus` directly over mTLS `:7443`. |
+| `kiri_node_kubeconfig` | Data source | Fetch and parse k3s kubeconfig directly over mTLS `:7443`. |
+
+### Kiri Fleet (`kiri-fleetd`) & Multi-Cloud HA Clusters
+| Name | Kind | Purpose |
+| --- | --- | --- |
+| `kiri_fleet_token` | Resource | Mint and revoke CA-pinned join tokens; renders `user_data`, `user_data_toml`, `user_data_base64`, and `kernel_cmdline`. |
+| `kiri_fleet_machine_approval` | Resource | Declaratively approve pending machines into Fleet and revoke on destroy. |
+| `kiri_fleet_machine_config` | Resource | Push declarative `kiri.node/v1` TOML (firewall, extra disks, security, registries) via Fleet. |
+| `kiri_fleet_cluster` | Resource | Create, scale in-place (`/join`, `DELETE /machines/:id`), canary A/B upgrade (`/upgrade`), and delete WireGuard-meshed HA k3s clusters. |
+| `kiri_fleet_user` | Resource | Manage Fleet Team RBAC user API tokens (`viewer`, `operator`, `admin`). |
+| `kiri_fleet` | Data source | Read Fleet overview (`ca_fingerprint`, `controller_url`, `mesh_cidr`, `latest_image`, counts). |
+| `kiri_fleet_machines` | Data source | List/filter machines by labels, state, cluster, or hostnames with `wait_for` polling. |
+| `kiri_fleet_cluster_kubeconfig` | Data source | Wait for cluster bootstrap and export raw + parsed kubeconfig (`host`, CA, client cert/key). |
+| `kiri_fleet_machine_kiri_config` | Data source | Export mTLS `:7443` client credentials and `kirictl` config for a Fleet machine. |
+
+## Examples
+
+Complete Terraform configurations live under [examples/](examples/):
+
+- [examples/local](examples/local) - Local Kiri Linux cluster via `terraform apply`
+- [examples/hetzner](examples/hetzner) - Hetzner Cloud VMs + Kiri Fleet + HA cluster + kubeconfig
+- [examples/aws](examples/aws) - AWS EC2 (IMDSv2) + Kiri Fleet + HA cluster + kubeconfig
+- [examples/gcp](examples/gcp) - Google Cloud Compute Engine + Kiri Fleet + HA cluster
+- [examples/digitalocean](examples/digitalocean) - DigitalOcean Droplets + Kiri Fleet + HA cluster
+- [examples/azure](examples/azure) - Microsoft Azure VMs (base64 `custom_data`) + Kiri Fleet + HA cluster
+- [examples/proxmox](examples/proxmox) - Proxmox VE (NoCloud) + Kiri Fleet + HA cluster
+- [examples/standalone-node](examples/standalone-node) - Direct mTLS `:7443` node config & A/B upgrade without Fleet
+
+## Building & Testing
+
+Requires Go 1.25+:
+
+```sh
+make build     # compile provider binary
+make test      # Go unit tests + real terraform CLI tests
+make generate  # format examples/ and regenerate docs/
+```
 
 ## Releasing
 
-Push a `v*` tag. The release workflow builds the zips with GoReleaser, signs the `SHA256SUMS` file with the
-release GPG key (repository secrets `GPG_PRIVATE_KEY` and `PASSPHRASE`) and publishes a GitHub release, which the
-Terraform Registry picks up automatically. See [RELEASING.md](RELEASING.md) for the full release runbook, GPG
-key details, and one-time Registry setup guide.
+Push a `v*` tag to trigger GoReleaser + GPG signing + automatic Terraform Registry publishing. See [RELEASING.md](RELEASING.md) for the full release runbook and one-time Registry setup notes.
 
-## Licence
+## License
 
 Apache License 2.0. See [LICENSE](LICENSE).

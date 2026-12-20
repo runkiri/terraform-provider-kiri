@@ -1,0 +1,1 @@
+terraform import kiri_fleet_machine_approval.node km-0123456789abcdef

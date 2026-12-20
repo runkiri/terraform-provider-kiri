@@ -1,0 +1,41 @@
+---
+page_title: "Deploy a Multi-Cloud Kiri Linux Cluster"
+subcategory: "Guides"
+description: |-
+  End-to-end Terraform workflows for Hetzner Cloud, AWS EC2, Google Cloud (GCP), DigitalOcean, Microsoft Azure, and Proxmox VE.
+---
+
+# Deploy a Multi-Cloud Kiri Linux Cluster
+
+Every cloud platform supported by Kiri Linux follows the same 4-step Terraform flow:
+
+1. **Mint a CA-pinned Fleet join token** with `kiri_fleet_token` (`auto_approve = true`), which automatically renders `user_data`, `user_data_toml`, and `user_data_base64`.
+2. **Boot Kiri Linux VMs** with your cloud provider (`hcloud_server`, `aws_instance`, `google_compute_instance`, `digitalocean_droplet`, `azurerm_linux_virtual_machine`, or `proxmox_virtual_environment_vm`) passing `kiri_fleet_token.<name>.user_data` (or `user_data_base64` on Azure).
+3. **Wait for nodes to enroll** using `data.kiri_fleet_machines` with `wait_for` and `labels`.
+4. **Create the HA cluster and export kubeconfig** using `kiri_fleet_cluster` and `data.kiri_fleet_cluster_kubeconfig`, wiring `host` and PEM certs straight into `provider "kubernetes"` or `provider "helm"`.
+
+Scaling workers up or down edits `kiri_fleet_cluster.workers` in place; bumping `desired_image` triggers a canary rolling A/B OS upgrade with 90-second automatic rollback protection.
+
+## Hetzner Cloud
+
+{{ tffile "examples/hetzner/main.tf" }}
+
+## AWS EC2 (IMDSv2)
+
+{{ tffile "examples/aws/main.tf" }}
+
+## Google Cloud (GCP)
+
+{{ tffile "examples/gcp/main.tf" }}
+
+## DigitalOcean
+
+{{ tffile "examples/digitalocean/main.tf" }}
+
+## Microsoft Azure
+
+{{ tffile "examples/azure/main.tf" }}
+
+## Proxmox VE (NoCloud)
+
+{{ tffile "examples/proxmox/main.tf" }}
