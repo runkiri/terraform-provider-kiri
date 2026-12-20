@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.2.1 (2026-12-20)
+
+Validated live end-to-end on Hetzner Cloud (ARM64 UEFI `cax11`) with real `kiri-fleetd` and Kiri Linux `v0.3.0-alpha.2`.
+
+### Changed
+- Default Kiri Linux release version in `data.kiri_node_userdata` bumped to `v0.3.0-alpha.2` (first release bundling native Hetzner/AWS/GCP/DigitalOcean/Azure/Proxmox IMDS `user-data` bootstrap).
+- Updated cloud deployment examples to use `runtime_engine = "containerd"` so stock Kiri Linux cloud images bootstrap k3s out of the box without requiring extra Kiri CRI binaries.
+
 ## v0.2.0 (2026-12-20)
 
 Complete rewrite targeting real **Kiri Linux** and **Kiri Fleet (`kiri-fleetd`)** deployments across local machines, bare metal, and all major clouds (Hetzner, AWS, GCP, DigitalOcean, Azure, Proxmox).

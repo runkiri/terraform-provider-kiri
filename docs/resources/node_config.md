@@ -23,7 +23,7 @@ resource "kiri_node_config" "edge" {
     schema = "kiri.node/v1"
     node = {
       hostname = "edge-01"
-      image    = "ghcr.io/libracoder/kiri-linux:v0.3.0-alpha.1"
+      image    = "ghcr.io/libracoder/kiri-linux:v0.3.0-alpha.2"
     }
   })
 }

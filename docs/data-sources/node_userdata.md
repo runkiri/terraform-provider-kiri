@@ -14,7 +14,7 @@ Pure local generator (requires no Fleet connection) that renders verified Kiri L
 
 ```terraform
 data "kiri_node_userdata" "hetzner" {
-  version        = "v0.3.0-alpha.1"
+  version        = "v0.3.0-alpha.2"
   arch           = "arm64"
   fleet_url      = "https://fleet.example.com:8443"
   ca_fingerprint = var.fleet_ca_fingerprint
@@ -38,7 +38,7 @@ data "kiri_node_userdata" "hetzner" {
 - `lan_iface` (String) Optional LAN interface name (`kiri.lan_iface=`).
 - `lan_ip` (String) Optional static LAN IP/CIDR (`kiri.lan_ip=`).
 - `mesh_port` (Number) Optional WireGuard UDP listen port (`kiri.mesh_port=`).
-- `version` (String) Kiri Linux release tag (defaults to `v0.3.0-alpha.1`).
+- `version` (String) Kiri Linux release tag (defaults to `v0.3.0-alpha.2`).
 
 ### Read-Only
 

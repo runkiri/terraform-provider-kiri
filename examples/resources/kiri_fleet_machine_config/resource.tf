@@ -6,7 +6,7 @@ resource "kiri_fleet_machine_config" "cp1" {
 
     [node]
     hostname = "cp-1"
-    image    = "ghcr.io/libracoder/kiri-linux:v0.3.0-alpha.1"
+    image    = "ghcr.io/libracoder/kiri-linux:v0.3.0-alpha.2"
 
     [network.firewall]
     default_input = "drop"

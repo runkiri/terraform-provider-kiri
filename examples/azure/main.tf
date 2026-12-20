@@ -65,6 +65,6 @@ data "kiri_fleet_machines" "nodes" {
 resource "kiri_fleet_cluster" "prod" {
   name           = "prod-azure"
   control_plane  = data.kiri_fleet_machines.nodes.ids
-  runtime_engine = "kiri"
+  runtime_engine = "containerd"
   ha_enabled     = true
 }

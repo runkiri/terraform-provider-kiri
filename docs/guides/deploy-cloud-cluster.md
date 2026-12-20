@@ -76,7 +76,7 @@ data "kiri_fleet_machines" "nodes" {
 resource "kiri_fleet_cluster" "prod" {
   name           = "prod-hetzner"
   control_plane  = data.kiri_fleet_machines.nodes.ids
-  runtime_engine = "kiri"
+  runtime_engine = "containerd"
   ha_enabled     = true
 }
 
@@ -155,7 +155,7 @@ data "kiri_fleet_machines" "nodes" {
 resource "kiri_fleet_cluster" "prod" {
   name           = "prod-aws"
   control_plane  = data.kiri_fleet_machines.nodes.ids
-  runtime_engine = "kiri"
+  runtime_engine = "containerd"
   ha_enabled     = true
 }
 
@@ -240,7 +240,7 @@ data "kiri_fleet_machines" "nodes" {
 resource "kiri_fleet_cluster" "prod" {
   name           = "prod-gcp"
   control_plane  = data.kiri_fleet_machines.nodes.ids
-  runtime_engine = "kiri"
+  runtime_engine = "containerd"
   ha_enabled     = true
 }
 ```
@@ -296,7 +296,7 @@ data "kiri_fleet_machines" "nodes" {
 resource "kiri_fleet_cluster" "prod" {
   name           = "prod-do"
   control_plane  = data.kiri_fleet_machines.nodes.ids
-  runtime_engine = "kiri"
+  runtime_engine = "containerd"
   ha_enabled     = true
 }
 ```
@@ -371,7 +371,7 @@ data "kiri_fleet_machines" "nodes" {
 resource "kiri_fleet_cluster" "prod" {
   name           = "prod-azure"
   control_plane  = data.kiri_fleet_machines.nodes.ids
-  runtime_engine = "kiri"
+  runtime_engine = "containerd"
   ha_enabled     = true
 }
 ```
@@ -456,7 +456,7 @@ data "kiri_fleet_machines" "nodes" {
 resource "kiri_fleet_cluster" "lab" {
   name           = "homelab"
   control_plane  = data.kiri_fleet_machines.nodes.ids
-  runtime_engine = "kiri"
+  runtime_engine = "containerd"
   ha_enabled     = true
 }
 ```
