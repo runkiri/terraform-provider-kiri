@@ -108,7 +108,8 @@ With OpenTofu, also set `TF_ACC_PROVIDER_HOST=registry.opentofu.org` and `TF_ACC
 
 Push a `v*` tag. The release workflow builds the zips with GoReleaser, signs the `SHA256SUMS` file with the
 release GPG key (repository secrets `GPG_PRIVATE_KEY` and `PASSPHRASE`) and publishes a GitHub release, which the
-Terraform Registry picks up.
+Terraform Registry picks up automatically. See [RELEASING.md](RELEASING.md) for the full release runbook, GPG
+key details, and one-time Registry setup guide.
 
 ## Licence
 
