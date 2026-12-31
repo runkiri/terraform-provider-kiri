@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.3.0 (2026-12-31)
+
+Adds full **Kiri Hive** multi-node Docker Compose orchestration support and updates defaults and bootstrap helpers for **Kiri Linux `v0.4.0-alpha.3`** (hybrid Legacy BIOS + UEFI boot, in-place Linux host join, and A/B release bundles).
+
+### Added
+- **Kiri Hive resources**:
+  - `kiri_hive`: deploy, update, scale in place (`service_replicas` via `/api/v1/hives/{name}/scale`), trigger rollouts on secret rotation (`triggers`), wait for steady convergence (`wait_for_steady`), import, and remove Compose stacks.
+  - `kiri_hive_secret`: create, rotate, drift-detect via SHA-256 digest, import, and delete AES-256-GCM encrypted external secrets (`value` or `value_base64`).
+  - `kiri_hive_node_cordon`: declaratively cordon/uncordon Hive worker nodes with automatic uncordon on destroy.
+- **Kiri Hive data sources**: `data.kiri_hive`, `data.kiri_hive_nodes` (with label/arch/health/cordon filters, GPU inventory, and `wait_for` polling), `data.kiri_hive_routes`, `data.kiri_hive_secrets`, and `data.kiri_hive_plan` (live Compose dry-run validation).
+- **In-place Linux host join**: added `join_command` and `#cloud-config` `cloud_init_join` outputs (plus optional `install_version`) to `kiri_fleet_token` and `data.kiri_node_userdata` so stock Ubuntu/Debian/Rocky cloud VMs can join Kiri Fleet and Kiri Hive with zero disk wipe or custom OS snapshot.
+- **v0.4.0-alpha.3 release artifacts**: added `bundle_url`, `manifest_url`, and `install_script_url` outputs to `data.kiri_node_userdata`.
+- End-to-end 3-node Hetzner Kiri Hive example ([examples/hive-hetzner](examples/hive-hetzner)) and Registry guide (`deploy-kiri-hive`).
+
+### Changed
+- Default Kiri Linux release version bumped from `v0.3.0-alpha.2` to `v0.4.0-alpha.3`.
+- Updated `iso_url` and `cloud_raw_gz_url` docs to reflect hybrid Legacy BIOS (SeaBIOS) + UEFI support on `x86_64`.
+
 ## v0.2.1 (2026-12-20)
 
 Validated live end-to-end on Hetzner Cloud (ARM64 UEFI `cax11`) with real `kiri-fleetd` and Kiri Linux `v0.3.0-alpha.2`.

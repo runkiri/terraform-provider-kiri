@@ -1,0 +1,35 @@
+---
+page_title: "Deploy Multi-Node Docker Compose Stacks with Kiri Hive"
+subcategory: "Guides"
+description: |-
+  Provision a 3-node Kiri Hive cluster on Hetzner Cloud (or AWS, GCP, DigitalOcean, Azure, Proxmox) and deploy Compose stacks, encrypted secrets, and kiri-edge routes with Terraform.
+---
+
+# Deploy Multi-Node Docker Compose Stacks with Kiri Hive
+
+**Kiri Hive** (shipped in Kiri Linux `v0.4.0-alpha.3`) turns any set of Kiri Fleet machines into a multi-node Docker Compose orchestrator with:
+
+- Zero Kubernetes required (or run alongside Kubernetes on the same Fleet)
+- Automatic WireGuard mesh networking (`kiri-wg0` UDP `51821` on in-place Ubuntu/Debian joins, `wg0` UDP `51820` on immutable Kiri Linux OS)
+- Zero-downtime `start-first` rolling updates with automatic rollback
+- AES-256-GCM encrypted external secrets mounted strictly into container tmpfs (`/run/secrets/<name>`, mode `0400`)
+- Deterministic node pinning (`x-kiri.node`) for single-writer stateful volumes
+- Built-in `kiri-edge` L7 HTTP routing (`data.kiri_hive_routes`)
+
+## Two Ways to Provision Worker Nodes
+
+1. **Path A (Fastest, zero custom OS image):** Provision stock `ubuntu-24.04` (or Debian/Rocky) VMs and pass `user_data = kiri_fleet_token.<name>.cloud_init_join`. Cloud-init runs `install.sh join` and enrolls each server into `kiri-fleetd` in place without wiping the disk.
+2. **Path B (Full immutable Kiri Linux OS):** Boot the hybrid Legacy BIOS + UEFI `kiri-linux-v0.4.0-alpha.3-<arch>-cloud.raw.gz` image and pass `user_data = kiri_fleet_token.<name>.user_data` (or `user_data_base64` on Azure).
+
+## End-to-End 3-Node Hetzner Example
+
+The example below provisions a Hetzner Cloud firewall, three `cx23` workers (`role=db` + two `role=app`), waits for healthy Hive heartbeats via `data.kiri_hive_nodes`, creates an encrypted `kiri_hive_secret`, deploys a 3-service Compose stack (`api`, `worker`, and node-pinned `pg`), and exports the live `kiri-edge` route table.
+
+{{ tffile "examples/hive-hetzner/main.tf" }}
+
+## Day-2 Operations in Terraform
+
+- **Scale a service in place** without editing `compose_yaml`: update `service_replicas = { api = 6 }` on `kiri_hive`. Terraform calls `POST /api/v1/hives/{name}/scale` directly.
+- **Rotate an encrypted secret**: change `kiri_hive_secret.db_pass.value` and reference `kiri_hive_secret.db_pass.digest` inside `kiri_hive.triggers` so Terraform automatically triggers a rolling deploy with the newly pinned secret version.
+- **Maintenance windows**: add a `kiri_hive_node_cordon` resource for the target `machine_id` to pause new scheduling, and remove it (or set `cordoned = false`) when maintenance completes.
+- **Preflight CI validation**: use `data.kiri_hive_plan` to validate Compose syntax, secrets, domain conflicts, and cluster capacity before running `terraform apply`.

@@ -1,7 +1,7 @@
 ---
 page_title: "Kiri Provider"
 description: |-
-  Deploy and manage Kiri Linux local clusters, standalone mTLS :7443 nodes, cloud bootstrap user-data (Hetzner, AWS, GCP, DigitalOcean, Azure, Proxmox), and Kiri Fleet multi-cloud HA Kubernetes clusters.
+  Deploy and manage Kiri Linux local clusters, standalone mTLS :7443 nodes, cloud bootstrap user-data (Hetzner, AWS, GCP, DigitalOcean, Azure, Proxmox), Kiri Fleet multi-cloud HA Kubernetes clusters, and Kiri Hive multi-node Docker Compose stacks.
 ---
 
 # Kiri Provider
@@ -11,9 +11,10 @@ The official unified Terraform provider for the **Kiri** ecosystem.
 Today `runkiri/kiri` manages **Kiri Linux** everywhere without running manual CLI commands:
 
 - **Local clusters (`kiri_local_cluster`)**: create, scale, and destroy local Kiri Linux + Kubernetes clusters via `kirictl` (Docker, Kiri Runtime, OrbStack, or Podman).
-- **Cloud bootstrap user-data (`data.kiri_node_userdata`)**: generate verified `kiri.*` user-data (`kv`, `toml`, `base64`) and official Kiri Linux release image URLs (`cloud.raw.gz`, UEFI ISO, Azure VHD) for **Hetzner Cloud, AWS EC2, Google Cloud (GCP), DigitalOcean, Microsoft Azure, Proxmox VE, and bare metal**.
+- **Cloud bootstrap user-data & in-place join (`data.kiri_node_userdata`, `kiri_fleet_token`)**: generate verified `kiri.*` user-data (`kv`, `toml`, `base64`), in-place Linux host join scripts (`join_command`, `cloud_init_join` for stock Ubuntu/Debian/Rocky VMs), and official Kiri Linux release image URLs (`cloud.raw.gz`, hybrid Legacy BIOS + UEFI ISO, A/B release bundle, manifest) for **Hetzner Cloud, AWS EC2, Google Cloud (GCP), DigitalOcean, Microsoft Azure, Proxmox VE, and bare metal**.
 - **Direct mTLS `:7443` node control (`kiri_node_config`, `data.kiri_node_status`, `data.kiri_node_kubeconfig`)**: push declarative `kiri.node/v1` config, stage A/B OS upgrades, and fetch kubeconfigs directly from standalone nodes with no Fleet server required.
-- **Kiri Fleet & HA clusters (`kiri_fleet_*`)**: mint CA-pinned join tokens (`kiri_fleet_token`), wait for newly booted cloud VMs to enroll (`data.kiri_fleet_machines`), approve/revoke machines (`kiri_fleet_machine_approval`), push declarative TOML (`kiri_fleet_machine_config`), create/scale/upgrade/delete WireGuard-meshed HA k3s + embedded etcd clusters (`kiri_fleet_cluster`), export kubeconfigs (`data.kiri_fleet_cluster_kubeconfig`), and manage Team RBAC users (`kiri_fleet_user`).
+- **Kiri Fleet & HA Kubernetes clusters (`kiri_fleet_*`)**: mint CA-pinned join tokens (`kiri_fleet_token`), wait for newly booted cloud VMs to enroll (`data.kiri_fleet_machines`), approve/revoke machines (`kiri_fleet_machine_approval`), push declarative TOML (`kiri_fleet_machine_config`), create/scale/upgrade/delete WireGuard-meshed HA k3s + embedded etcd clusters (`kiri_fleet_cluster`), export kubeconfigs (`data.kiri_fleet_cluster_kubeconfig`), and manage Team RBAC users (`kiri_fleet_user`).
+- **Kiri Hive multi-node Compose orchestration (`kiri_hive_*`)**: deploy, update, scale in place, and remove Docker Compose stacks (`kiri_hive`), manage AES-256-GCM encrypted external secrets (`kiri_hive_secret`), cordon/uncordon worker nodes (`kiri_hive_node_cordon`), wait for healthy worker heartbeats (`data.kiri_hive_nodes`), dry-run Compose rollouts (`data.kiri_hive_plan`), inspect live hives (`data.kiri_hive`), list secret metadata (`data.kiri_hive_secrets`), and read `kiri-edge` ingress routes (`data.kiri_hive_routes`).
 
 As Kiri Enterprise (hypervisor VMs, GPUs, vSAN, SDN), KiriFS storage, and Kiri Cloud ship, they will live under this same `runkiri/kiri` provider with optional configuration blocks.
 
@@ -22,10 +23,11 @@ As Kiri Enterprise (hypervisor VMs, GPUs, vSAN, SDN), KiriFS storage, and Kiri C
 All provider arguments are **optional**:
 
 - **Local / standalone node / user-data only**: use an empty `provider "kiri" {}` block. No Fleet controller is needed.
-- **Kiri Fleet (`kiri_fleet_*`)**: set `fleet_url` (`KIRI_FLEET_URL`), `fleet_token` (`KIRI_FLEET_TOKEN`), and `fleet_ca_fingerprint` (`KIRI_FLEET_CA_FP`) or `fleet_ca_file` (`KIRI_FLEET_CA_FILE`).
+- **Kiri Fleet & Kiri Hive (`kiri_fleet_*`, `kiri_hive_*`)**: set `fleet_url` (`KIRI_FLEET_URL`), `fleet_token` (`KIRI_FLEET_TOKEN`), and `fleet_ca_fingerprint` (`KIRI_FLEET_CA_FP`) or `fleet_ca_file` (`KIRI_FLEET_CA_FILE`).
 
 ## Guides
 
+- [Deploy Multi-Node Docker Compose Stacks with Kiri Hive](guides/deploy-kiri-hive)
 - [Deploy a Multi-Cloud Kiri Linux Cluster (Hetzner, AWS, GCP, DO, Azure, Proxmox)](guides/deploy-cloud-cluster)
 - [Local Clusters and Standalone mTLS Nodes](guides/local-and-standalone)
 

@@ -1,8 +1,10 @@
-// Package userdata renders Kiri Linux cloud bootstrap user-data and release artifact URLs.
+// Package userdata renders Kiri Linux cloud bootstrap user-data, in-place host join scripts,
+// and release artifact URLs.
 package userdata
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strconv"
@@ -10,13 +12,18 @@ import (
 )
 
 // DefaultReleaseVersion is the latest Kiri Linux release used when no version is specified.
-const DefaultReleaseVersion = "v0.3.0-alpha.2"
+const DefaultReleaseVersion = "v0.4.0-alpha.3"
 
-const githubReleaseBase = "https://github.com/libracoder/kiri-linux/releases/download"
+const (
+	githubReleaseBase = "https://github.com/libracoder/kiri-linux/releases/download"
+	githubRawBase     = "https://raw.githubusercontent.com/libracoder/kiri-linux"
+)
 
 // Params configures Kiri Linux bootstrap user-data consumed by kiri-initd on first boot
-// (Hetzner IMDS, AWS IMDSv2, GCP Metadata, DigitalOcean Metadata, Azure IMDS, Proxmox NoCloud).
+// (Hetzner IMDS, AWS IMDSv2, GCP Metadata, DigitalOcean Metadata, Azure IMDS, Proxmox NoCloud)
+// as well as in-place Linux host join commands (`install.sh join`).
 type Params struct {
+	Version       string
 	FleetURL      string
 	CAFingerprint string
 	JoinToken     string
@@ -28,63 +35,85 @@ type Params struct {
 	Labels        map[string]string
 }
 
-// Rendered holds all cloud user-data encodings for a Kiri Linux node.
+// Rendered holds all cloud user-data and in-place host join encodings for a Kiri Linux node.
 type Rendered struct {
-	KV     string
-	TOML   string
-	Base64 string
+	KV            string
+	TOML          string
+	Base64        string
+	JoinCommand   string
+	CloudInitJoin string
 }
 
-// Render builds kv, toml, and base64-encoded Kiri Linux bootstrap user-data.
+func sortedLabelsString(labels map[string]string) string {
+	if len(labels) == 0 {
+		return ""
+	}
+	keys := make([]string, 0, len(labels))
+	for k := range labels {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	pairs := make([]string, 0, len(keys))
+	for _, k := range keys {
+		pairs = append(pairs, fmt.Sprintf("%s=%s", k, labels[k]))
+	}
+	return strings.Join(pairs, ",")
+}
+
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// Render builds kv, toml, base64-encoded Kiri Linux bootstrap user-data, and in-place host join
+// commands (`install.sh join`) + `#cloud-config` YAML for stock Linux cloud VMs.
 func Render(p Params) Rendered {
 	var kvLines []string
 	var tomlLines []string
 
-	if v := strings.TrimSpace(p.FleetURL); v != "" {
-		kvLines = append(kvLines, "kiri.fleet="+v)
-		tomlLines = append(tomlLines, fmt.Sprintf("controller = %q", v))
+	fleetURL := strings.TrimSpace(p.FleetURL)
+	caFP := strings.TrimSpace(p.CAFingerprint)
+	joinToken := strings.TrimSpace(p.JoinToken)
+	hostname := strings.TrimSpace(p.Hostname)
+	endpoint := strings.TrimSpace(p.Endpoint)
+	lanIface := strings.TrimSpace(p.LanIface)
+	lanIP := strings.TrimSpace(p.LanIP)
+	joinedLabels := sortedLabelsString(p.Labels)
+
+	if fleetURL != "" {
+		kvLines = append(kvLines, "kiri.fleet="+fleetURL)
+		tomlLines = append(tomlLines, fmt.Sprintf("controller = %q", fleetURL))
 	}
-	if v := strings.TrimSpace(p.CAFingerprint); v != "" {
-		kvLines = append(kvLines, "kiri.ca_fp="+v)
-		tomlLines = append(tomlLines, fmt.Sprintf("ca_fingerprint = %q", v))
+	if caFP != "" {
+		kvLines = append(kvLines, "kiri.ca_fp="+caFP)
+		tomlLines = append(tomlLines, fmt.Sprintf("ca_fingerprint = %q", caFP))
 	}
-	if v := strings.TrimSpace(p.JoinToken); v != "" {
-		kvLines = append(kvLines, "kiri.join="+v)
-		tomlLines = append(tomlLines, fmt.Sprintf("join_token = %q", v))
+	if joinToken != "" {
+		kvLines = append(kvLines, "kiri.join="+joinToken)
+		tomlLines = append(tomlLines, fmt.Sprintf("join_token = %q", joinToken))
 	}
-	if v := strings.TrimSpace(p.Hostname); v != "" {
-		kvLines = append(kvLines, "kiri.hostname="+v)
-		tomlLines = append(tomlLines, fmt.Sprintf("hostname = %q", v))
+	if hostname != "" {
+		kvLines = append(kvLines, "kiri.hostname="+hostname)
+		tomlLines = append(tomlLines, fmt.Sprintf("hostname = %q", hostname))
 	}
-	if v := strings.TrimSpace(p.Endpoint); v != "" {
-		kvLines = append(kvLines, "kiri.endpoint="+v)
-		tomlLines = append(tomlLines, fmt.Sprintf("endpoint = %q", v))
+	if endpoint != "" {
+		kvLines = append(kvLines, "kiri.endpoint="+endpoint)
+		tomlLines = append(tomlLines, fmt.Sprintf("endpoint = %q", endpoint))
 	}
 	if p.MeshPort > 0 {
 		kvLines = append(kvLines, "kiri.mesh_port="+strconv.FormatInt(p.MeshPort, 10))
 		tomlLines = append(tomlLines, fmt.Sprintf("mesh_port = %d", p.MeshPort))
 	}
-	if v := strings.TrimSpace(p.LanIface); v != "" {
-		kvLines = append(kvLines, "kiri.lan_iface="+v)
-		tomlLines = append(tomlLines, fmt.Sprintf("lan_iface = %q", v))
+	if lanIface != "" {
+		kvLines = append(kvLines, "kiri.lan_iface="+lanIface)
+		tomlLines = append(tomlLines, fmt.Sprintf("lan_iface = %q", lanIface))
 	}
-	if v := strings.TrimSpace(p.LanIP); v != "" {
-		kvLines = append(kvLines, "kiri.lan_ip="+v)
-		tomlLines = append(tomlLines, fmt.Sprintf("lan_ip = %q", v))
+	if lanIP != "" {
+		kvLines = append(kvLines, "kiri.lan_ip="+lanIP)
+		tomlLines = append(tomlLines, fmt.Sprintf("lan_ip = %q", lanIP))
 	}
-	if len(p.Labels) > 0 {
-		keys := make([]string, 0, len(p.Labels))
-		for k := range p.Labels {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		pairs := make([]string, 0, len(keys))
-		for _, k := range keys {
-			pairs = append(pairs, fmt.Sprintf("%s=%s", k, p.Labels[k]))
-		}
-		joined := strings.Join(pairs, ",")
-		kvLines = append(kvLines, "kiri.labels="+joined)
-		tomlLines = append(tomlLines, fmt.Sprintf("labels = %q", joined))
+	if joinedLabels != "" {
+		kvLines = append(kvLines, "kiri.labels="+joinedLabels)
+		tomlLines = append(tomlLines, fmt.Sprintf("labels = %q", joinedLabels))
 	}
 
 	kv := ""
@@ -97,21 +126,56 @@ func Render(p Params) Rendered {
 		toml = "[fleet]\n" + strings.Join(tomlLines, "\n") + "\n"
 	}
 
+	joinCmd := ""
+	cloudInitJoin := ""
+	if fleetURL != "" && caFP != "" && joinToken != "" {
+		ver := strings.TrimSpace(p.Version)
+		if ver == "" {
+			ver = DefaultReleaseVersion
+		}
+		installURL := fmt.Sprintf("%s/%s/scripts/install.sh", githubRawBase, ver)
+		args := []string{
+			"join",
+			"--version", shellQuote(ver),
+			"--fleet", shellQuote(fleetURL),
+			"--ca-fp", shellQuote(caFP),
+			"--join", shellQuote(joinToken),
+		}
+		if hostname != "" {
+			args = append(args, "--hostname", shellQuote(hostname))
+		}
+		if p.MeshPort > 0 {
+			args = append(args, "--mesh-port", strconv.FormatInt(p.MeshPort, 10))
+		}
+		if joinedLabels != "" {
+			args = append(args, "--labels", shellQuote(joinedLabels))
+		}
+		joinCmd = fmt.Sprintf("curl -fsSL %s | sudo sh -s -- %s", shellQuote(installURL), strings.Join(args, " "))
+		// Encode the shell command as a JSON string (valid YAML 1.2 scalar) to avoid YAML injection.
+		yamlCmd, _ := json.Marshal(joinCmd)
+		cloudInitJoin = fmt.Sprintf("#cloud-config\npackage_update: false\nruncmd:\n  - [\"sh\", \"-c\", %s]\n", string(yamlCmd))
+	}
+
 	return Rendered{
-		KV:     kv,
-		TOML:   toml,
-		Base64: base64.StdEncoding.EncodeToString([]byte(kv)),
+		KV:            kv,
+		TOML:          toml,
+		Base64:        base64.StdEncoding.EncodeToString([]byte(kv)),
+		JoinCommand:   joinCmd,
+		CloudInitJoin: cloudInitJoin,
 	}
 }
 
 // ReleaseArtifacts holds official Kiri Linux image download URLs for a version and CPU architecture.
 type ReleaseArtifacts struct {
-	Version       string
-	Arch          string
-	CloudRawGzURL string
-	ISOURL        string
-	VHDURL        string
-	ChecksumsURL  string
+	Version          string
+	Arch             string
+	CloudRawGzURL    string
+	ISOURL           string
+	BundleURL        string
+	ManifestURL      string
+	VHDURL           string
+	ChecksumsURL     string
+	InstallScriptURL string
 }
 
 // NormalizeArch maps common architecture aliases to Kiri Linux release arch names (x86_64 or aarch64).
@@ -133,11 +197,14 @@ func Artifacts(version, arch string) ReleaseArtifacts {
 	a := NormalizeArch(arch)
 	base := fmt.Sprintf("%s/%s", githubReleaseBase, v)
 	return ReleaseArtifacts{
-		Version:       v,
-		Arch:          a,
-		CloudRawGzURL: fmt.Sprintf("%s/kiri-linux-%s-%s-cloud.raw.gz", base, v, a),
-		ISOURL:        fmt.Sprintf("%s/kiri-linux-%s-%s.iso", base, v, a),
-		VHDURL:        fmt.Sprintf("%s/kiri-linux-%s-%s-azure.vhd.gz", base, v, a),
-		ChecksumsURL:  fmt.Sprintf("%s/SHA256SUMS", base),
+		Version:          v,
+		Arch:             a,
+		CloudRawGzURL:    fmt.Sprintf("%s/kiri-linux-%s-%s-cloud.raw.gz", base, v, a),
+		ISOURL:           fmt.Sprintf("%s/kiri-linux-%s-%s.iso", base, v, a),
+		BundleURL:        fmt.Sprintf("%s/kiri-linux-%s-%s-bundle.tar.gz", base, v, a),
+		ManifestURL:      fmt.Sprintf("%s/kiri-linux-%s-%s-manifest.json", base, v, a),
+		VHDURL:           fmt.Sprintf("%s/kiri-linux-%s-%s-azure.vhd.gz", base, v, a),
+		ChecksumsURL:     fmt.Sprintf("%s/SHA256SUMS", base),
+		InstallScriptURL: fmt.Sprintf("%s/%s/scripts/install.sh", githubRawBase, v),
 	}
 }

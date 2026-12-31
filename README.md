@@ -1,6 +1,6 @@
 # Terraform Provider for Kiri (`runkiri/kiri`)
 
-Official unified Terraform provider for **Kiri Linux** and **Kiri Fleet** (`kiri-fleetd`): deploy local clusters, configure standalone nodes over mTLS `:7443`, generate cloud bootstrap user-data, and create, scale, upgrade, and destroy multi-cloud HA Kubernetes clusters across **Hetzner Cloud, AWS EC2, Google Cloud (GCP), DigitalOcean, Microsoft Azure, Proxmox VE, and bare metal**.
+Official unified Terraform provider for **Kiri Linux**, **Kiri Fleet** (`kiri-fleetd`), and **Kiri Hive**: deploy local clusters, configure standalone nodes over mTLS `:7443`, generate cloud bootstrap user-data and in-place Linux host join cloud-init configs, manage multi-cloud HA Kubernetes clusters, and deploy multi-node Docker Compose stacks (**Kiri Hive**) with encrypted secrets and `kiri-edge` ingress across **Hetzner Cloud, AWS EC2, Google Cloud (GCP), DigitalOcean, Microsoft Azure, Proxmox VE, and bare metal**.
 
 - **Terraform Registry**: https://registry.terraform.io/providers/runkiri/kiri/latest
 - **Kiri Linux**: https://os.runkiri.com
@@ -13,7 +13,7 @@ terraform {
   required_providers {
     kiri = {
       source  = "runkiri/kiri"
-      version = "~> 0.2.0"
+      version = "~> 0.3.0"
     }
   }
 }
@@ -29,7 +29,7 @@ resource "kiri_local_cluster" "dev" {
 }
 ```
 
-### Multi-Cloud Fleet & HA Cluster (Hetzner, AWS, GCP, DigitalOcean, Azure, Proxmox)
+### Multi-Node Kiri Hive (Compose Orchestration on Hetzner / Cloud VMs)
 
 ```hcl
 provider "kiri" {
@@ -38,6 +38,44 @@ provider "kiri" {
   fleet_ca_fingerprint = var.fleet_ca_fp                  # or KIRI_FLEET_CA_FP
 }
 
+resource "kiri_fleet_token" "hive" {
+  label        = "hetzner-hive"
+  labels       = { provider = "hetzner", region = "eu" }
+  auto_approve = true
+  max_uses     = 3
+  ttl_secs     = 3600
+}
+
+# Pass kiri_fleet_token.hive.cloud_init_join to stock Ubuntu 24.04 VMs
+# (or kiri_fleet_token.hive.user_data to immutable Kiri Linux OS VMs),
+# then wait for healthy Hive worker heartbeats:
+data "kiri_hive_nodes" "workers" {
+  labels       = { provider = "hetzner", region = "eu" }
+  healthy_only = true
+  wait_for     = 3
+}
+
+resource "kiri_hive_secret" "db_pass" {
+  name  = "db_pass"
+  value = var.db_password
+}
+
+resource "kiri_hive" "demo" {
+  name            = "demo"
+  compose_yaml    = file("${path.module}/compose.yml")
+  triggers        = { db_pass = kiri_hive_secret.db_pass.digest }
+  wait_for_steady = true
+  depends_on      = [data.kiri_hive_nodes.workers, kiri_hive_secret.db_pass]
+}
+
+data "kiri_hive_routes" "demo" {
+  hive = kiri_hive.demo.name
+}
+```
+
+### Multi-Cloud Fleet & HA Kubernetes Cluster (Hetzner, AWS, GCP, DigitalOcean, Azure, Proxmox)
+
+```hcl
 resource "kiri_fleet_token" "prod" {
   label        = "hetzner-prod"
   labels       = { env = "prod", cloud = "hetzner" }
@@ -46,8 +84,6 @@ resource "kiri_fleet_token" "prod" {
   ttl_secs     = 3600
 }
 
-# Boot cloud VMs passing kiri_fleet_token.prod.user_data (or user_data_base64 on Azure),
-# then wait for enrollment and form a WireGuard-meshed HA cluster:
 data "kiri_fleet_machines" "cp" {
   labels   = { env = "prod", cloud = "hetzner" }
   wait_for = 3
@@ -67,19 +103,31 @@ data "kiri_fleet_cluster_kubeconfig" "prod" {
 
 ## Resources & Data Sources
 
+### Kiri Hive (Multi-Node Docker Compose Orchestration)
+| Name | Kind | Purpose |
+| --- | --- | --- |
+| `kiri_hive` | Resource | Deploy, update, scale in place (`/scale`), and remove multi-node Compose stacks with optional `wait_for_steady` convergence and secret-rotation `triggers`. |
+| `kiri_hive_secret` | Resource | Create, rotate, and delete AES-256-GCM encrypted external secrets (`/api/v1/secrets/{name}`) mounted into worker container tmpfs. |
+| `kiri_hive_node_cordon` | Resource | Declaratively cordon and uncordon Hive worker nodes for maintenance windows. |
+| `kiri_hive` | Data source | Inspect live Hive status, revisions, tasks, and published `kiri-edge` routes. |
+| `kiri_hive_nodes` | Data source | List/filter Hive worker nodes (labels, arch, health, GPU inventory) with `wait_for` polling for cloud bootstrap and stateful `x-kiri.node` pinning. |
+| `kiri_hive_routes` | Data source | Read the authoritative `kiri-edge` published route table and backend endpoints. |
+| `kiri_hive_secrets` | Data source | List encrypted secret metadata (name, version, SHA-256 digest, byte length; never plaintext). |
+| `kiri_hive_plan` | Data source | Dry-run validate a Compose YAML file against live cluster state (translation, secrets, domains, capacity). |
+
 ### Local & Standalone Kiri Linux (no Fleet required)
 | Name | Kind | Purpose |
 | --- | --- | --- |
 | `kiri_local_cluster` | Resource | Create, scale (`join`/`leave`), and destroy local Kiri Linux + Kubernetes clusters via `kirictl`. |
 | `kiri_node_config` | Resource | Push `kiri.node/v1` config and stage A/B OS upgrades directly over mTLS `:7443`. |
-| `kiri_node_userdata` | Data source | Pure local generator for Kiri Linux cloud `user_data` (`kv`, `toml`, `base64`) and official release image URLs (`cloud.raw.gz`, UEFI ISO, Azure VHD). |
+| `kiri_node_userdata` | Data source | Pure local generator for Kiri Linux cloud `user_data` (`kv`, `toml`, `base64`), in-place Linux host `join_command` / `cloud_init_join`, and official release artifact URLs (`cloud.raw.gz`, hybrid BIOS/UEFI ISO, A/B bundle, manifest). |
 | `kiri_node_status` | Data source | Query live `NodeStatus` directly over mTLS `:7443`. |
 | `kiri_node_kubeconfig` | Data source | Fetch and parse k3s kubeconfig directly over mTLS `:7443`. |
 
 ### Kiri Fleet (`kiri-fleetd`) & Multi-Cloud HA Clusters
 | Name | Kind | Purpose |
 | --- | --- | --- |
-| `kiri_fleet_token` | Resource | Mint and revoke CA-pinned join tokens; renders `user_data`, `user_data_toml`, `user_data_base64`, and `kernel_cmdline`. |
+| `kiri_fleet_token` | Resource | Mint and revoke CA-pinned join tokens; renders `user_data`, `user_data_toml`, `user_data_base64`, `kernel_cmdline`, `join_command`, and `cloud_init_join`. |
 | `kiri_fleet_machine_approval` | Resource | Declaratively approve pending machines into Fleet and revoke on destroy. |
 | `kiri_fleet_machine_config` | Resource | Push declarative `kiri.node/v1` TOML (firewall, extra disks, security, registries) via Fleet. |
 | `kiri_fleet_cluster` | Resource | Create, scale in-place (`/join`, `DELETE /machines/:id`), canary A/B upgrade (`/upgrade`), and delete WireGuard-meshed HA k3s clusters. |
@@ -93,6 +141,7 @@ data "kiri_fleet_cluster_kubeconfig" "prod" {
 
 Complete Terraform configurations live under [examples/](examples/):
 
+- [examples/hive-hetzner](examples/hive-hetzner) - 3-node Hetzner Cloud Kiri Hive (in-place Ubuntu join + Compose stack + encrypted secret + routes)
 - [examples/local](examples/local) - Local Kiri Linux cluster via `terraform apply`
 - [examples/hetzner](examples/hetzner) - Hetzner Cloud VMs + Kiri Fleet + HA cluster + kubeconfig
 - [examples/aws](examples/aws) - AWS EC2 (IMDSv2) + Kiri Fleet + HA cluster + kubeconfig

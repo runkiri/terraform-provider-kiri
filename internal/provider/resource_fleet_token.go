@@ -35,28 +35,31 @@ func NewFleetTokenResource() resource.Resource {
 }
 
 type fleetTokenModel struct {
-	ID            types.String `tfsdk:"id"`
-	Label         types.String `tfsdk:"label"`
-	Labels        types.Map    `tfsdk:"labels"`
-	TTLSecs       types.Int64  `tfsdk:"ttl_secs"`
-	MaxUses       types.Int64  `tfsdk:"max_uses"`
-	AutoApprove   types.Bool   `tfsdk:"auto_approve"`
-	Hostname      types.String `tfsdk:"hostname"`
-	Endpoint      types.String `tfsdk:"endpoint"`
-	MeshPort      types.Int64  `tfsdk:"mesh_port"`
-	LanIface      types.String `tfsdk:"lan_iface"`
-	LanIP         types.String `tfsdk:"lan_ip"`
-	Token         types.String `tfsdk:"token"`
-	Prefix        types.String `tfsdk:"prefix"`
-	CAFingerprint types.String `tfsdk:"ca_fingerprint"`
-	ControllerURL types.String `tfsdk:"controller_url"`
-	KernelCmdline types.String `tfsdk:"kernel_cmdline"`
-	UserData      types.String `tfsdk:"user_data"`
-	UserDataTOML  types.String `tfsdk:"user_data_toml"`
-	UserDataB64   types.String `tfsdk:"user_data_base64"`
-	UsedCount     types.Int64  `tfsdk:"used_count"`
-	Revoked       types.Bool   `tfsdk:"revoked"`
-	ExpiresEpoch  types.Int64  `tfsdk:"expires_epoch_secs"`
+	ID             types.String `tfsdk:"id"`
+	Label          types.String `tfsdk:"label"`
+	Labels         types.Map    `tfsdk:"labels"`
+	TTLSecs        types.Int64  `tfsdk:"ttl_secs"`
+	MaxUses        types.Int64  `tfsdk:"max_uses"`
+	AutoApprove    types.Bool   `tfsdk:"auto_approve"`
+	Hostname       types.String `tfsdk:"hostname"`
+	Endpoint       types.String `tfsdk:"endpoint"`
+	MeshPort       types.Int64  `tfsdk:"mesh_port"`
+	LanIface       types.String `tfsdk:"lan_iface"`
+	LanIP          types.String `tfsdk:"lan_ip"`
+	InstallVersion types.String `tfsdk:"install_version"`
+	Token          types.String `tfsdk:"token"`
+	Prefix         types.String `tfsdk:"prefix"`
+	CAFingerprint  types.String `tfsdk:"ca_fingerprint"`
+	ControllerURL  types.String `tfsdk:"controller_url"`
+	KernelCmdline  types.String `tfsdk:"kernel_cmdline"`
+	UserData       types.String `tfsdk:"user_data"`
+	UserDataTOML   types.String `tfsdk:"user_data_toml"`
+	UserDataB64    types.String `tfsdk:"user_data_base64"`
+	JoinCommand    types.String `tfsdk:"join_command"`
+	CloudInitJoin  types.String `tfsdk:"cloud_init_join"`
+	UsedCount      types.Int64  `tfsdk:"used_count"`
+	Revoked        types.Bool   `tfsdk:"revoked"`
+	ExpiresEpoch   types.Int64  `tfsdk:"expires_epoch_secs"`
 }
 
 func (r *fleetTokenResource) Metadata(_ context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
@@ -129,6 +132,12 @@ func (r *fleetTokenResource) Schema(_ context.Context, _ resource.SchemaRequest,
 				Optional:            true,
 				MarkdownDescription: "Optional `kiri.lan_ip` CIDR embedded into rendered `user_data`.",
 			},
+			"install_version": schema.StringAttribute{
+				Optional:            true,
+				Computed:            true,
+				Default:             stringdefault.StaticString(userdata.DefaultReleaseVersion),
+				MarkdownDescription: "Kiri Linux release tag pinned by `join_command` and `cloud_init_join` (defaults to `" + userdata.DefaultReleaseVersion + "`).",
+			},
 			"token": schema.StringAttribute{
 				Computed:            true,
 				Sensitive:           true,
@@ -171,6 +180,16 @@ func (r *fleetTokenResource) Schema(_ context.Context, _ resource.SchemaRequest,
 				Sensitive:           true,
 				MarkdownDescription: "Base64-encoded `user_data` ready for Azure (`azurerm_linux_virtual_machine.custom_data`).",
 			},
+			"join_command": schema.StringAttribute{
+				Computed:            true,
+				Sensitive:           true,
+				MarkdownDescription: "Ready-to-run shell command (`install.sh join`) to enroll an existing Ubuntu/Debian/Rocky Linux server in place without wiping the disk.",
+			},
+			"cloud_init_join": schema.StringAttribute{
+				Computed:            true,
+				Sensitive:           true,
+				MarkdownDescription: "Ready-to-pass `#cloud-config` YAML (`runcmd`) for stock Ubuntu/Debian cloud VMs (Hetzner, AWS, GCP, DigitalOcean, Proxmox) to join Kiri Fleet and Kiri Hive in place with zero custom OS snapshot.",
+			},
 			"used_count": schema.Int64Attribute{
 				Computed:            true,
 				MarkdownDescription: "Number of machines that have enrolled using this token.",
@@ -194,6 +213,7 @@ func (r *fleetTokenResource) Configure(_ context.Context, req resource.Configure
 
 func renderTokenUserData(ctx context.Context, m *fleetTokenModel, labels map[string]string) {
 	rendered := userdata.Render(userdata.Params{
+		Version:       m.InstallVersion.ValueString(),
 		FleetURL:      m.ControllerURL.ValueString(),
 		CAFingerprint: m.CAFingerprint.ValueString(),
 		JoinToken:     m.Token.ValueString(),
@@ -207,6 +227,8 @@ func renderTokenUserData(ctx context.Context, m *fleetTokenModel, labels map[str
 	m.UserData = types.StringValue(rendered.KV)
 	m.UserDataTOML = types.StringValue(rendered.TOML)
 	m.UserDataB64 = types.StringValue(rendered.Base64)
+	m.JoinCommand = types.StringValue(rendered.JoinCommand)
+	m.CloudInitJoin = types.StringValue(rendered.CloudInitJoin)
 }
 
 func (r *fleetTokenResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {

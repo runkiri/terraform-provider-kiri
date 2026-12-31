@@ -16,7 +16,7 @@ terraform {
   required_providers {
     kiri = {
       source  = "runkiri/kiri"
-      version = "~> 0.2.0"
+      version = "~> 0.3.0"
     }
   }
 }
@@ -51,7 +51,7 @@ terraform {
   required_providers {
     kiri = {
       source  = "runkiri/kiri"
-      version = "~> 0.2.0"
+      version = "~> 0.3.0"
     }
   }
 }
@@ -69,7 +69,7 @@ resource "kiri_node_config" "edge" {
     schema = "kiri.node/v1"
     node = {
       hostname = "edge-node-01"
-      image    = "ghcr.io/libracoder/kiri-linux:v0.3.0-alpha.2"
+      image    = "ghcr.io/libracoder/kiri-linux:v0.4.0-alpha.3"
     }
   })
 
