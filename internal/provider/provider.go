@@ -52,7 +52,7 @@ func (d *ProviderData) RequireFleet() (*fleetclient.Client, error) {
 	if d.FleetErr != nil {
 		return nil, d.FleetErr
 	}
-	return nil, fmt.Errorf("fleet_url (or KIRI_FLEET_URL) and fleet_token (or KIRI_FLEET_TOKEN) must be configured to use Kiri Fleet resources")
+	return nil, fmt.Errorf("fleet_url (or KIRI_FLEET_URL) and fleet_token (or KIRI_FLEET_TOKEN) must be configured to use Kiri Fleet and Kiri Hive resources")
 }
 
 // New returns a provider constructor bound to the build version.
@@ -69,11 +69,11 @@ func (p *KiriProvider) Metadata(_ context.Context, _ provider.MetadataRequest, r
 
 func (p *KiriProvider) Schema(_ context.Context, _ provider.SchemaRequest, resp *provider.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "Deploy and manage Kiri Linux local clusters, standalone nodes over mTLS `:7443`, cloud bootstrap user-data (Hetzner, AWS, GCP, DigitalOcean, Azure, Proxmox), and Kiri Fleet (`kiri-fleetd`) multi-cloud HA Kubernetes clusters.",
+		MarkdownDescription: "Deploy and manage Kiri Linux local clusters, standalone nodes over mTLS `:7443`, cloud bootstrap user-data (Hetzner, AWS, GCP, DigitalOcean, Azure, Proxmox), Kiri Fleet (`kiri-fleetd`) multi-cloud HA Kubernetes clusters, and **Kiri Hive** multi-node Docker Compose stacks, encrypted secrets, worker nodes, and `kiri-edge` ingress routes.",
 		Attributes: map[string]schema.Attribute{
 			"fleet_url": schema.StringAttribute{
 				Optional:            true,
-				MarkdownDescription: "Base URL of the `kiri-fleetd` controller (for example `https://fleet.example.com:8443`). Can also be set via `KIRI_FLEET_URL`. Only required for `kiri_fleet_*` resources and data sources.",
+				MarkdownDescription: "Base URL of the `kiri-fleetd` controller (for example `https://fleet.example.com:8443`). Can also be set via `KIRI_FLEET_URL`. Required for `kiri_fleet_*` and `kiri_hive_*` resources and data sources.",
 			},
 			"fleet_token": schema.StringAttribute{
 				Optional:            true,
@@ -169,6 +169,9 @@ func (p *KiriProvider) Resources(_ context.Context) []func() resource.Resource {
 		NewFleetMachineConfigResource,
 		NewFleetClusterResource,
 		NewFleetUserResource,
+		NewHiveResource,
+		NewHiveSecretResource,
+		NewHiveNodeCordonResource,
 	}
 }
 
@@ -181,6 +184,11 @@ func (p *KiriProvider) DataSources(_ context.Context) []func() datasource.DataSo
 		NewFleetMachinesDataSource,
 		NewFleetClusterKubeconfigDataSource,
 		NewFleetMachineKiriConfigDataSource,
+		NewHiveDataSource,
+		NewHiveNodesDataSource,
+		NewHiveRoutesDataSource,
+		NewHiveSecretsDataSource,
+		NewHivePlanDataSource,
 	}
 }
 

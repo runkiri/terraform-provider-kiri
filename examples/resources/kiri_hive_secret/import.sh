@@ -1,0 +1,1 @@
+terraform import kiri_hive_secret.db_pass db_pass

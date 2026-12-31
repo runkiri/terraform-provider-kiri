@@ -23,7 +23,7 @@ terraform {
   required_providers {
     kiri = {
       source  = "runkiri/kiri"
-      version = "~> 0.2.0"
+      version = "~> 0.3.0"
     }
     hcloud = {
       source  = "hetznercloud/hcloud"
@@ -96,7 +96,7 @@ terraform {
   required_providers {
     kiri = {
       source  = "runkiri/kiri"
-      version = "~> 0.2.0"
+      version = "~> 0.3.0"
     }
     aws = {
       source  = "hashicorp/aws"
@@ -175,7 +175,7 @@ terraform {
   required_providers {
     kiri = {
       source  = "runkiri/kiri"
-      version = "~> 0.2.0"
+      version = "~> 0.3.0"
     }
     google = {
       source  = "hashicorp/google"
@@ -252,7 +252,7 @@ terraform {
   required_providers {
     kiri = {
       source  = "runkiri/kiri"
-      version = "~> 0.2.0"
+      version = "~> 0.3.0"
     }
     digitalocean = {
       source  = "digitalocean/digitalocean"
@@ -308,7 +308,7 @@ terraform {
   required_providers {
     kiri = {
       source  = "runkiri/kiri"
-      version = "~> 0.2.0"
+      version = "~> 0.3.0"
     }
     azurerm = {
       source  = "hashicorp/azurerm"
@@ -383,7 +383,7 @@ terraform {
   required_providers {
     kiri = {
       source  = "runkiri/kiri"
-      version = "~> 0.2.0"
+      version = "~> 0.3.0"
     }
     proxmox = {
       source  = "bpg/proxmox"

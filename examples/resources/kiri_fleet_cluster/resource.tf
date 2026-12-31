@@ -4,5 +4,5 @@ resource "kiri_fleet_cluster" "prod" {
   workers        = data.kiri_fleet_machines.workers.ids
   runtime_engine = "containerd"
   ha_enabled     = true
-  desired_image  = "v0.3.0-alpha.2"
+  desired_image  = "v0.4.0-alpha.3"
 }

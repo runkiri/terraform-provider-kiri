@@ -22,8 +22,9 @@ import (
 )
 
 var (
-	_ resource.Resource              = (*fleetTokenResource)(nil)
-	_ resource.ResourceWithConfigure = (*fleetTokenResource)(nil)
+	_ resource.Resource               = (*fleetTokenResource)(nil)
+	_ resource.ResourceWithConfigure  = (*fleetTokenResource)(nil)
+	_ resource.ResourceWithModifyPlan = (*fleetTokenResource)(nil)
 )
 
 type fleetTokenResource struct {
@@ -35,28 +36,31 @@ func NewFleetTokenResource() resource.Resource {
 }
 
 type fleetTokenModel struct {
-	ID            types.String `tfsdk:"id"`
-	Label         types.String `tfsdk:"label"`
-	Labels        types.Map    `tfsdk:"labels"`
-	TTLSecs       types.Int64  `tfsdk:"ttl_secs"`
-	MaxUses       types.Int64  `tfsdk:"max_uses"`
-	AutoApprove   types.Bool   `tfsdk:"auto_approve"`
-	Hostname      types.String `tfsdk:"hostname"`
-	Endpoint      types.String `tfsdk:"endpoint"`
-	MeshPort      types.Int64  `tfsdk:"mesh_port"`
-	LanIface      types.String `tfsdk:"lan_iface"`
-	LanIP         types.String `tfsdk:"lan_ip"`
-	Token         types.String `tfsdk:"token"`
-	Prefix        types.String `tfsdk:"prefix"`
-	CAFingerprint types.String `tfsdk:"ca_fingerprint"`
-	ControllerURL types.String `tfsdk:"controller_url"`
-	KernelCmdline types.String `tfsdk:"kernel_cmdline"`
-	UserData      types.String `tfsdk:"user_data"`
-	UserDataTOML  types.String `tfsdk:"user_data_toml"`
-	UserDataB64   types.String `tfsdk:"user_data_base64"`
-	UsedCount     types.Int64  `tfsdk:"used_count"`
-	Revoked       types.Bool   `tfsdk:"revoked"`
-	ExpiresEpoch  types.Int64  `tfsdk:"expires_epoch_secs"`
+	ID             types.String `tfsdk:"id"`
+	Label          types.String `tfsdk:"label"`
+	Labels         types.Map    `tfsdk:"labels"`
+	TTLSecs        types.Int64  `tfsdk:"ttl_secs"`
+	MaxUses        types.Int64  `tfsdk:"max_uses"`
+	AutoApprove    types.Bool   `tfsdk:"auto_approve"`
+	Hostname       types.String `tfsdk:"hostname"`
+	Endpoint       types.String `tfsdk:"endpoint"`
+	MeshPort       types.Int64  `tfsdk:"mesh_port"`
+	LanIface       types.String `tfsdk:"lan_iface"`
+	LanIP          types.String `tfsdk:"lan_ip"`
+	InstallVersion types.String `tfsdk:"install_version"`
+	Token          types.String `tfsdk:"token"`
+	Prefix         types.String `tfsdk:"prefix"`
+	CAFingerprint  types.String `tfsdk:"ca_fingerprint"`
+	ControllerURL  types.String `tfsdk:"controller_url"`
+	KernelCmdline  types.String `tfsdk:"kernel_cmdline"`
+	UserData       types.String `tfsdk:"user_data"`
+	UserDataTOML   types.String `tfsdk:"user_data_toml"`
+	UserDataB64    types.String `tfsdk:"user_data_base64"`
+	JoinCommand    types.String `tfsdk:"join_command"`
+	CloudInitJoin  types.String `tfsdk:"cloud_init_join"`
+	UsedCount      types.Int64  `tfsdk:"used_count"`
+	Revoked        types.Bool   `tfsdk:"revoked"`
+	ExpiresEpoch   types.Int64  `tfsdk:"expires_epoch_secs"`
 }
 
 func (r *fleetTokenResource) Metadata(_ context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
@@ -84,7 +88,7 @@ func (r *fleetTokenResource) Schema(_ context.Context, _ resource.SchemaRequest,
 				Computed:            true,
 				ElementType:         types.StringType,
 				MarkdownDescription: "Key-value labels automatically attached to machines joining with this token (and embedded into rendered `user_data`).",
-				PlanModifiers:       []planmodifier.Map{mapplanmodifier.RequiresReplace()},
+				PlanModifiers:       []planmodifier.Map{mapplanmodifier.UseStateForUnknown(), mapplanmodifier.RequiresReplace()},
 			},
 			"ttl_secs": schema.Int64Attribute{
 				Optional:            true,
@@ -129,6 +133,10 @@ func (r *fleetTokenResource) Schema(_ context.Context, _ resource.SchemaRequest,
 				Optional:            true,
 				MarkdownDescription: "Optional `kiri.lan_ip` CIDR embedded into rendered `user_data`.",
 			},
+			"install_version": schema.StringAttribute{
+				Optional:            true,
+				MarkdownDescription: "Optional Kiri Linux release tag pinned by `join_command` and `cloud_init_join`. Defaults to `" + userdata.DefaultReleaseVersion + "` when omitted without modifying existing state on provider upgrades.",
+			},
 			"token": schema.StringAttribute{
 				Computed:            true,
 				Sensitive:           true,
@@ -171,6 +179,16 @@ func (r *fleetTokenResource) Schema(_ context.Context, _ resource.SchemaRequest,
 				Sensitive:           true,
 				MarkdownDescription: "Base64-encoded `user_data` ready for Azure (`azurerm_linux_virtual_machine.custom_data`).",
 			},
+			"join_command": schema.StringAttribute{
+				Computed:            true,
+				Sensitive:           true,
+				MarkdownDescription: "Ready-to-run shell command (`install.sh join`) to enroll an existing Ubuntu/Debian/Rocky Linux server in place without wiping the disk. Uses `hostname`, `mesh_port`, `labels`, and `install_version` (`endpoint`, `lan_iface`, and `lan_ip` apply only to immutable Kiri OS `user_data`).",
+			},
+			"cloud_init_join": schema.StringAttribute{
+				Computed:            true,
+				Sensitive:           true,
+				MarkdownDescription: "Ready-to-pass `#cloud-config` YAML (`runcmd`) for stock Ubuntu/Debian cloud VMs (Hetzner, AWS, GCP, DigitalOcean, Proxmox) to join Kiri Fleet and Kiri Hive in place with zero custom OS snapshot. Uses `hostname`, `mesh_port`, `labels`, and `install_version`.",
+			},
 			"used_count": schema.Int64Attribute{
 				Computed:            true,
 				MarkdownDescription: "Number of machines that have enrolled using this token.",
@@ -192,8 +210,90 @@ func (r *fleetTokenResource) Configure(_ context.Context, req resource.Configure
 	r.pd = providerDataFrom(req.ProviderData, &resp.Diagnostics)
 }
 
+func shouldPreserveJoinOutputs(state, plan fleetTokenModel) bool {
+	return plan.InstallVersion.IsNull() && state.InstallVersion.IsNull() &&
+		plan.Hostname.Equal(state.Hostname) &&
+		plan.MeshPort.Equal(state.MeshPort) &&
+		plan.Labels.Equal(state.Labels) &&
+		!state.JoinCommand.IsNull() && !state.JoinCommand.IsUnknown() && state.JoinCommand.ValueString() != "" &&
+		!state.CloudInitJoin.IsNull() && !state.CloudInitJoin.IsUnknown() && state.CloudInitJoin.ValueString() != ""
+}
+
+func (r *fleetTokenResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	// Only preserve/compute rendered outputs on in-place plans for existing tokens.
+	if req.State.Raw.IsNull() || req.Plan.Raw.IsNull() {
+		return
+	}
+
+	var state, plan fleetTokenModel
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	// If token credentials are known in state, compute all rendered outputs deterministically
+	// so provider upgrades or install_version edits never mark user_data unknown and force VM replacement.
+	if state.Token.IsNull() || state.Token.IsUnknown() ||
+		state.ControllerURL.IsNull() || state.ControllerURL.IsUnknown() ||
+		state.CAFingerprint.IsNull() || state.CAFingerprint.IsUnknown() {
+		return
+	}
+
+	// Preserve immutable server attributes from state unless replacement is already planned.
+	plan.UsedCount = state.UsedCount
+	plan.Revoked = state.Revoked
+
+	if plan.Hostname.IsUnknown() || plan.Endpoint.IsUnknown() || plan.MeshPort.IsUnknown() ||
+		plan.LanIface.IsUnknown() || plan.LanIP.IsUnknown() || plan.Labels.IsUnknown() {
+		return
+	}
+
+	labels := mapToStringMap(ctx, plan.Labels, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	plan.Token = state.Token
+	plan.ControllerURL = state.ControllerURL
+	plan.CAFingerprint = state.CAFingerprint
+
+	// Always compute immutable Kiri OS user_data outputs independently of install_version so an
+	// unknown install_version never marks user_data unknown or plans VM replacements.
+	rendered := userdata.Render(userdata.Params{
+		Version:       plan.InstallVersion.ValueString(),
+		FleetURL:      plan.ControllerURL.ValueString(),
+		CAFingerprint: plan.CAFingerprint.ValueString(),
+		JoinToken:     plan.Token.ValueString(),
+		Hostname:      plan.Hostname.ValueString(),
+		Endpoint:      plan.Endpoint.ValueString(),
+		MeshPort:      plan.MeshPort.ValueInt64(),
+		LanIface:      plan.LanIface.ValueString(),
+		LanIP:         plan.LanIP.ValueString(),
+		Labels:        labels,
+	})
+	plan.UserData = types.StringValue(rendered.KV)
+	plan.UserDataTOML = types.StringValue(rendered.TOML)
+	plan.UserDataB64 = types.StringValue(rendered.Base64)
+
+	if !plan.InstallVersion.IsUnknown() {
+		// When install_version is unpinned (null) and no join inputs changed, preserve stored
+		// join_command/cloud_init_join so future DefaultReleaseVersion bumps never replace joined VMs.
+		if shouldPreserveJoinOutputs(state, plan) {
+			plan.JoinCommand = state.JoinCommand
+			plan.CloudInitJoin = state.CloudInitJoin
+		} else {
+			plan.JoinCommand = types.StringValue(rendered.JoinCommand)
+			plan.CloudInitJoin = types.StringValue(rendered.CloudInitJoin)
+		}
+	}
+
+	resp.Diagnostics.Append(resp.Plan.Set(ctx, &plan)...)
+}
+
 func renderTokenUserData(ctx context.Context, m *fleetTokenModel, labels map[string]string) {
 	rendered := userdata.Render(userdata.Params{
+		Version:       m.InstallVersion.ValueString(),
 		FleetURL:      m.ControllerURL.ValueString(),
 		CAFingerprint: m.CAFingerprint.ValueString(),
 		JoinToken:     m.Token.ValueString(),
@@ -207,6 +307,8 @@ func renderTokenUserData(ctx context.Context, m *fleetTokenModel, labels map[str
 	m.UserData = types.StringValue(rendered.KV)
 	m.UserDataTOML = types.StringValue(rendered.TOML)
 	m.UserDataB64 = types.StringValue(rendered.Base64)
+	m.JoinCommand = types.StringValue(rendered.JoinCommand)
+	m.CloudInitJoin = types.StringValue(rendered.CloudInitJoin)
 }
 
 func (r *fleetTokenResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -296,7 +398,20 @@ func (r *fleetTokenResource) Read(ctx context.Context, req resource.ReadRequest,
 	state.UsedCount = types.Int64Value(found.UsedCount)
 	state.Revoked = types.BoolValue(found.Revoked)
 	state.ExpiresEpoch = types.Int64Value(found.ExpiresEpochSecs)
+
+	prevJoinCmd := state.JoinCommand
+	prevCloudInit := state.CloudInitJoin
 	renderTokenUserData(ctx, &state, found.Labels)
+	// Preserve existing join_command / cloud_init_join when install_version is unpinned so
+	// future provider DefaultReleaseVersion bumps do not force replacement of existing joined VMs.
+	if state.InstallVersion.IsNull() {
+		if !prevJoinCmd.IsNull() && !prevJoinCmd.IsUnknown() && prevJoinCmd.ValueString() != "" {
+			state.JoinCommand = prevJoinCmd
+		}
+		if !prevCloudInit.IsNull() && !prevCloudInit.IsUnknown() && prevCloudInit.ValueString() != "" {
+			state.CloudInitJoin = prevCloudInit
+		}
+	}
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }
@@ -325,7 +440,12 @@ func (r *fleetTokenResource) Update(ctx context.Context, req resource.UpdateRequ
 		return
 	}
 	plan.Labels = state.Labels
+	preserveJoin := shouldPreserveJoinOutputs(state, plan)
 	renderTokenUserData(ctx, &plan, labels)
+	if preserveJoin {
+		plan.JoinCommand = state.JoinCommand
+		plan.CloudInitJoin = state.CloudInitJoin
+	}
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }

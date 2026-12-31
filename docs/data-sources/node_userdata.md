@@ -14,7 +14,7 @@ Pure local generator (requires no Fleet connection) that renders verified Kiri L
 
 ```terraform
 data "kiri_node_userdata" "hetzner" {
-  version        = "v0.3.0-alpha.2"
+  version        = "v0.4.0-alpha.3"
   arch           = "arm64"
   fleet_url      = "https://fleet.example.com:8443"
   ca_fingerprint = var.fleet_ca_fingerprint
@@ -38,15 +38,20 @@ data "kiri_node_userdata" "hetzner" {
 - `lan_iface` (String) Optional LAN interface name (`kiri.lan_iface=`).
 - `lan_ip` (String) Optional static LAN IP/CIDR (`kiri.lan_ip=`).
 - `mesh_port` (Number) Optional WireGuard UDP listen port (`kiri.mesh_port=`).
-- `version` (String) Kiri Linux release tag (defaults to `v0.3.0-alpha.2`).
+- `version` (String) Kiri Linux release tag (defaults to `v0.4.0-alpha.3`).
 
 ### Read-Only
 
+- `bundle_url` (String) Official Kiri Linux A/B OTA release bundle (`.tar.gz`) download URL.
 - `checksums_url` (String) Official `SHA256SUMS` URL for release verification.
-- `cloud_raw_gz_url` (String) Official Kiri Linux `cloud.raw.gz` download URL for the requested version and arch.
+- `cloud_init_join` (String, Sensitive) Ready-to-pass `#cloud-config` YAML for stock Ubuntu/Debian cloud VMs to join Kiri Fleet and Kiri Hive in place. Uses `hostname`, `mesh_port`, `labels`, and `version`.
+- `cloud_raw_gz_url` (String) Official Kiri Linux `cloud.raw.gz` download URL for the requested version and arch (hybrid Legacy BIOS + UEFI on `x86_64`, UEFI on `aarch64`).
 - `id` (String) Deterministic identifier (`<version>-<arch>`).
-- `iso_url` (String) Official Kiri Linux UEFI Secure Boot ISO download URL.
+- `install_script_url` (String) Pinned `scripts/install.sh` URL for the requested Kiri Linux release tag.
+- `iso_url` (String) Official Kiri Linux hybrid Legacy BIOS + UEFI ISO download URL.
+- `join_command` (String, Sensitive) In-place Linux host join command (`install.sh join`) when `fleet_url`, `ca_fingerprint`, and `join_token` are set. Uses `hostname`, `mesh_port`, `labels`, and `version` (`endpoint`, `lan_iface`, and `lan_ip` apply only to immutable Kiri OS `user_data`).
+- `manifest_url` (String) Official Kiri Linux release manifest (`.json`) URL.
 - `user_data` (String, Sensitive) Key-value Kiri Linux `user_data` ready for Hetzner, AWS EC2, GCP, DigitalOcean, and Proxmox NoCloud.
 - `user_data_base64` (String, Sensitive) Base64-encoded `user_data` ready for Azure `custom_data`.
 - `user_data_toml` (String, Sensitive) Equivalent `[fleet]` TOML `user_data`.
-- `vhd_url` (String) Official Kiri Linux Azure Gen2 `.vhd.gz` download URL.
+- `vhd_url` (String) Kiri Linux Azure Gen2 `.vhd.gz` download URL (only published for releases that include an `-azure.vhd.gz` asset; not published in `v0.4.0-alpha.3`).

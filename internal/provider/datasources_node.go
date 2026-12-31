@@ -24,25 +24,30 @@ func NewNodeUserdataDataSource() datasource.DataSource {
 }
 
 type nodeUserdataModel struct {
-	ID             types.String `tfsdk:"id"`
-	Version        types.String `tfsdk:"version"`
-	Arch           types.String `tfsdk:"arch"`
-	FleetURL       types.String `tfsdk:"fleet_url"`
-	CAFingerprint  types.String `tfsdk:"ca_fingerprint"`
-	JoinToken      types.String `tfsdk:"join_token"`
-	Hostname       types.String `tfsdk:"hostname"`
-	Endpoint       types.String `tfsdk:"endpoint"`
-	MeshPort       types.Int64  `tfsdk:"mesh_port"`
-	LanIface       types.String `tfsdk:"lan_iface"`
-	LanIP          types.String `tfsdk:"lan_ip"`
-	Labels         types.Map    `tfsdk:"labels"`
-	UserData       types.String `tfsdk:"user_data"`
-	UserDataTOML   types.String `tfsdk:"user_data_toml"`
-	UserDataBase64 types.String `tfsdk:"user_data_base64"`
-	CloudRawGzURL  types.String `tfsdk:"cloud_raw_gz_url"`
-	ISOURL         types.String `tfsdk:"iso_url"`
-	VHDURL         types.String `tfsdk:"vhd_url"`
-	ChecksumsURL   types.String `tfsdk:"checksums_url"`
+	ID               types.String `tfsdk:"id"`
+	Version          types.String `tfsdk:"version"`
+	Arch             types.String `tfsdk:"arch"`
+	FleetURL         types.String `tfsdk:"fleet_url"`
+	CAFingerprint    types.String `tfsdk:"ca_fingerprint"`
+	JoinToken        types.String `tfsdk:"join_token"`
+	Hostname         types.String `tfsdk:"hostname"`
+	Endpoint         types.String `tfsdk:"endpoint"`
+	MeshPort         types.Int64  `tfsdk:"mesh_port"`
+	LanIface         types.String `tfsdk:"lan_iface"`
+	LanIP            types.String `tfsdk:"lan_ip"`
+	Labels           types.Map    `tfsdk:"labels"`
+	UserData         types.String `tfsdk:"user_data"`
+	UserDataTOML     types.String `tfsdk:"user_data_toml"`
+	UserDataBase64   types.String `tfsdk:"user_data_base64"`
+	JoinCommand      types.String `tfsdk:"join_command"`
+	CloudInitJoin    types.String `tfsdk:"cloud_init_join"`
+	CloudRawGzURL    types.String `tfsdk:"cloud_raw_gz_url"`
+	ISOURL           types.String `tfsdk:"iso_url"`
+	BundleURL        types.String `tfsdk:"bundle_url"`
+	ManifestURL      types.String `tfsdk:"manifest_url"`
+	VHDURL           types.String `tfsdk:"vhd_url"`
+	ChecksumsURL     types.String `tfsdk:"checksums_url"`
+	InstallScriptURL types.String `tfsdk:"install_script_url"`
 }
 
 func (d *nodeUserdataDataSource) Metadata(_ context.Context, req datasource.MetadataRequest, resp *datasource.MetadataResponse) {
@@ -121,21 +126,43 @@ func (d *nodeUserdataDataSource) Schema(_ context.Context, _ datasource.SchemaRe
 				Sensitive:           true,
 				MarkdownDescription: "Base64-encoded `user_data` ready for Azure `custom_data`.",
 			},
+			"join_command": schema.StringAttribute{
+				Computed:            true,
+				Sensitive:           true,
+				MarkdownDescription: "In-place Linux host join command (`install.sh join`) when `fleet_url`, `ca_fingerprint`, and `join_token` are set. Uses `hostname`, `mesh_port`, `labels`, and `version` (`endpoint`, `lan_iface`, and `lan_ip` apply only to immutable Kiri OS `user_data`).",
+			},
+			"cloud_init_join": schema.StringAttribute{
+				Computed:            true,
+				Sensitive:           true,
+				MarkdownDescription: "Ready-to-pass `#cloud-config` YAML for stock Ubuntu/Debian cloud VMs to join Kiri Fleet and Kiri Hive in place. Uses `hostname`, `mesh_port`, `labels`, and `version`.",
+			},
 			"cloud_raw_gz_url": schema.StringAttribute{
 				Computed:            true,
-				MarkdownDescription: "Official Kiri Linux `cloud.raw.gz` download URL for the requested version and arch.",
+				MarkdownDescription: "Official Kiri Linux `cloud.raw.gz` download URL for the requested version and arch (hybrid Legacy BIOS + UEFI on `x86_64`, UEFI on `aarch64`).",
 			},
 			"iso_url": schema.StringAttribute{
 				Computed:            true,
-				MarkdownDescription: "Official Kiri Linux UEFI Secure Boot ISO download URL.",
+				MarkdownDescription: "Official Kiri Linux hybrid Legacy BIOS + UEFI ISO download URL.",
+			},
+			"bundle_url": schema.StringAttribute{
+				Computed:            true,
+				MarkdownDescription: "Official Kiri Linux A/B OTA release bundle (`.tar.gz`) download URL.",
+			},
+			"manifest_url": schema.StringAttribute{
+				Computed:            true,
+				MarkdownDescription: "Official Kiri Linux release manifest (`.json`) URL.",
 			},
 			"vhd_url": schema.StringAttribute{
 				Computed:            true,
-				MarkdownDescription: "Official Kiri Linux Azure Gen2 `.vhd.gz` download URL.",
+				MarkdownDescription: "Kiri Linux Azure Gen2 `.vhd.gz` download URL (only published for releases that include an `-azure.vhd.gz` asset; not published in `v0.4.0-alpha.3`).",
 			},
 			"checksums_url": schema.StringAttribute{
 				Computed:            true,
 				MarkdownDescription: "Official `SHA256SUMS` URL for release verification.",
+			},
+			"install_script_url": schema.StringAttribute{
+				Computed:            true,
+				MarkdownDescription: "Pinned `scripts/install.sh` URL for the requested Kiri Linux release tag.",
 			},
 		},
 	}
@@ -155,6 +182,7 @@ func (d *nodeUserdataDataSource) Read(ctx context.Context, req datasource.ReadRe
 
 	arts := userdata.Artifacts(cfg.Version.ValueString(), cfg.Arch.ValueString())
 	rendered := userdata.Render(userdata.Params{
+		Version:       arts.Version,
 		FleetURL:      cfg.FleetURL.ValueString(),
 		CAFingerprint: cfg.CAFingerprint.ValueString(),
 		JoinToken:     cfg.JoinToken.ValueString(),
@@ -172,10 +200,15 @@ func (d *nodeUserdataDataSource) Read(ctx context.Context, req datasource.ReadRe
 	cfg.UserData = types.StringValue(rendered.KV)
 	cfg.UserDataTOML = types.StringValue(rendered.TOML)
 	cfg.UserDataBase64 = types.StringValue(rendered.Base64)
+	cfg.JoinCommand = types.StringValue(rendered.JoinCommand)
+	cfg.CloudInitJoin = types.StringValue(rendered.CloudInitJoin)
 	cfg.CloudRawGzURL = types.StringValue(arts.CloudRawGzURL)
 	cfg.ISOURL = types.StringValue(arts.ISOURL)
+	cfg.BundleURL = types.StringValue(arts.BundleURL)
+	cfg.ManifestURL = types.StringValue(arts.ManifestURL)
 	cfg.VHDURL = types.StringValue(arts.VHDURL)
 	cfg.ChecksumsURL = types.StringValue(arts.ChecksumsURL)
+	cfg.InstallScriptURL = types.StringValue(arts.InstallScriptURL)
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &cfg)...)
 }
