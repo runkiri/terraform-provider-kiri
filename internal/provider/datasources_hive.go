@@ -309,7 +309,8 @@ func (d *hiveNodesDataSource) Read(ctx context.Context, req datasource.ReadReque
 			}
 			ok := true
 			for k, v := range wantLabels {
-				if n.Labels[k] != v {
+				actual, exists := n.Labels[k]
+				if !exists || actual != v {
 					ok = false
 					break
 				}
@@ -332,18 +333,28 @@ func (d *hiveNodesDataSource) Read(ctx context.Context, req datasource.ReadReque
 			resp.Diagnostics.AddError("Invalid wait_timeout", err.Error())
 			return
 		}
+		var lastTransient error
 		err = waitUntil(ctx, timeout, 2*time.Second, func(ctx context.Context) (bool, error) {
 			all, listErr := client.ListHiveNodes(ctx)
 			if listErr != nil {
+				if fleetclient.IsTransient(listErr) {
+					lastTransient = listErr
+					return false, nil
+				}
 				return false, listErr
 			}
+			lastTransient = nil
 			matched = filter(all)
 			return int64(len(matched)) >= waitFor, nil
 		})
 		if err != nil {
+			detail := err.Error()
+			if lastTransient != nil {
+				detail = fmt.Sprintf("%s (last poll error: %v)", detail, lastTransient)
+			}
 			resp.Diagnostics.AddError(
 				"Timed out waiting for Kiri Hive worker nodes",
-				fmt.Sprintf("wanted %d matching worker node(s), found %d: %s", waitFor, len(matched), err),
+				fmt.Sprintf("wanted %d matching worker node(s), found %d: %s", waitFor, len(matched), detail),
 			)
 			return
 		}
@@ -607,7 +618,7 @@ func (d *hiveSecretsDataSource) Schema(_ context.Context, _ datasource.SchemaReq
 					Attributes: map[string]schema.Attribute{
 						"name":          schema.StringAttribute{Computed: true},
 						"version":       schema.Int64Attribute{Computed: true},
-						"digest":        schema.StringAttribute{Computed: true},
+						"digest":        schema.StringAttribute{Computed: true, Sensitive: true},
 						"byte_len":      schema.Int64Attribute{Computed: true},
 						"updated_at_ms": schema.Int64Attribute{Computed: true},
 					},
@@ -719,8 +730,9 @@ func (d *hivePlanDataSource) Schema(_ context.Context, _ datasource.SchemaReques
 			},
 			"env": schema.MapAttribute{
 				Optional:            true,
+				Sensitive:           true,
 				ElementType:         types.StringType,
-				MarkdownDescription: "Optional environment variable map for `${VAR}` interpolation.",
+				MarkdownDescription: "Optional environment variable map for `${VAR}` interpolation. Marked sensitive because interpolation values may contain credentials.",
 			},
 			"profiles": schema.SetAttribute{
 				Optional:            true,

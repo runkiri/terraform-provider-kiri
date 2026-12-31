@@ -30,7 +30,7 @@ resource "kiri_fleet_token" "hetzner" {
 - `auto_approve` (Boolean) Automatically approve machines joining with this token so cloud autoscaling / Terraform works without manual pairing approval. Defaults to `true`.
 - `endpoint` (String) Optional WireGuard `kiri.endpoint` (`ip:port`) embedded into rendered `user_data`.
 - `hostname` (String) Optional static `kiri.hostname` embedded into rendered `user_data`.
-- `install_version` (String) Kiri Linux release tag pinned by `join_command` and `cloud_init_join` (defaults to `v0.4.0-alpha.3`).
+- `install_version` (String) Optional Kiri Linux release tag pinned by `join_command` and `cloud_init_join`. Defaults to `v0.4.0-alpha.3` when omitted without modifying existing state on provider upgrades.
 - `label` (String) Human-readable label describing what uses this token (for example `hetzner-prod`).
 - `labels` (Map of String) Key-value labels automatically attached to machines joining with this token (and embedded into rendered `user_data`).
 - `lan_iface` (String) Optional `kiri.lan_iface` embedded into rendered `user_data`.
@@ -42,11 +42,11 @@ resource "kiri_fleet_token" "hetzner" {
 ### Read-Only
 
 - `ca_fingerprint` (String) SHA-256 fingerprint of the Fleet CA certificate.
-- `cloud_init_join` (String, Sensitive) Ready-to-pass `#cloud-config` YAML (`runcmd`) for stock Ubuntu/Debian cloud VMs (Hetzner, AWS, GCP, DigitalOcean, Proxmox) to join Kiri Fleet and Kiri Hive in place with zero custom OS snapshot.
+- `cloud_init_join` (String, Sensitive) Ready-to-pass `#cloud-config` YAML (`runcmd`) for stock Ubuntu/Debian cloud VMs (Hetzner, AWS, GCP, DigitalOcean, Proxmox) to join Kiri Fleet and Kiri Hive in place with zero custom OS snapshot. Uses `hostname`, `mesh_port`, `labels`, and `install_version`.
 - `controller_url` (String) Fleet controller URL advertised to joining machines.
 - `expires_epoch_secs` (Number) Unix timestamp (seconds) when the token expires.
 - `id` (String) Join token ID (`tok_...`).
-- `join_command` (String, Sensitive) Ready-to-run shell command (`install.sh join`) to enroll an existing Ubuntu/Debian/Rocky Linux server in place without wiping the disk.
+- `join_command` (String, Sensitive) Ready-to-run shell command (`install.sh join`) to enroll an existing Ubuntu/Debian/Rocky Linux server in place without wiping the disk. Uses `hostname`, `mesh_port`, `labels`, and `install_version` (`endpoint`, `lan_iface`, and `lan_ip` apply only to immutable Kiri OS `user_data`).
 - `kernel_cmdline` (String, Sensitive) Kernel command line fragment (`kiri.fleet=... kiri.ca_fp=... kiri.join=...`) for PXE / bare metal.
 - `prefix` (String) Non-secret token prefix for audit logs.
 - `revoked` (Boolean) Whether the token has been revoked in `kiri-fleetd`.

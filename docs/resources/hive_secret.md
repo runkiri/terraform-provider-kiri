@@ -3,12 +3,12 @@
 page_title: "kiri_hive_secret Resource - kiri"
 subcategory: ""
 description: |-
-  Manages an encrypted, versioned Kiri Hive secret in kiri-fleetd (PUT /api/v1/secrets/{name}). Secrets are encrypted at rest with AES-256-GCM and mounted exclusively into worker container tmpfs at /run/secrets/<name> (mode 0400).
+  Manages an encrypted, versioned Kiri Hive secret in kiri-fleetd (PUT /api/v1/secrets/{name}). Secrets are encrypted at rest with AES-256-GCM and mounted exclusively into worker container tmpfs at /run/secrets/<name> (mode 0400). Note: kiri-fleetd rejects deletion (409 Conflict) while any draining task or retained Hive revision still references the secret.
 ---
 
 # kiri_hive_secret (Resource)
 
-Manages an encrypted, versioned Kiri Hive secret in `kiri-fleetd` (`PUT /api/v1/secrets/{name}`). Secrets are encrypted at rest with AES-256-GCM and mounted exclusively into worker container tmpfs at `/run/secrets/<name>` (mode `0400`).
+Manages an encrypted, versioned Kiri Hive secret in `kiri-fleetd` (`PUT /api/v1/secrets/{name}`). Secrets are encrypted at rest with AES-256-GCM and mounted exclusively into worker container tmpfs at `/run/secrets/<name>` (mode `0400`). Note: `kiri-fleetd` rejects deletion (`409 Conflict`) while any draining task or retained Hive revision still references the secret.
 
 ## Example Usage
 
@@ -29,20 +29,21 @@ resource "kiri_hive_secret" "tls_key" {
 
 ### Required
 
-- `name` (String) Unique secret name (referenced by Compose `secrets:` with `external: true`).
+- `name` (String) Unique secret name (`a-z`, `0-9`, `-`, `_`, 1 to 63 chars, starting and ending with alphanumeric) referenced by Compose `secrets:` with `external: true`.
 
 ### Optional
 
+- `delete_timeout` (String) Maximum duration to retry `DELETE /api/v1/secrets/{name}` on HTTP `409 Conflict` while tasks from a removed Hive finish draining. Defaults to `60s`.
 - `value` (String, Sensitive) UTF-8 secret plaintext. Mutually exclusive with `value_base64`. Maximum size is 64 KiB.
 - `value_base64` (String, Sensitive) Base64-encoded binary secret bytes. Mutually exclusive with `value`. Maximum decoded size is 64 KiB.
 
 ### Read-Only
 
 - `byte_len` (Number) Secret payload size in bytes.
-- `digest` (String) Content digest (`sha256:<64 hex>`) returned by `kiri-fleetd`. Pass into `kiri_hive.triggers` to roll out containers on secret rotation.
+- `digest` (String, Sensitive) SHA-256 content digest (`sha256:<64 hex>`) returned by `kiri-fleetd` for Operator/Admin tokens. Marked sensitive because it is an unsalted digest of the secret bytes.
 - `id` (String) Secret name.
 - `updated_at_ms` (Number) Unix timestamp in milliseconds when this secret version was stored.
-- `version` (Number) Monotonically increasing secret version assigned by `kiri-fleetd`.
+- `version` (Number) Monotonically increasing secret version assigned by `kiri-fleetd`. Pass `tostring(kiri_hive_secret.<name>.version)` into `kiri_hive.triggers` to roll containers on secret rotation without marking triggers sensitive.
 
 ## Import
 

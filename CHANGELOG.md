@@ -6,11 +6,11 @@ Adds full **Kiri Hive** multi-node Docker Compose orchestration support and upda
 
 ### Added
 - **Kiri Hive resources**:
-  - `kiri_hive`: deploy, update, scale in place (`service_replicas` via `/api/v1/hives/{name}/scale`), trigger rollouts on secret rotation (`triggers`), wait for steady convergence (`wait_for_steady`), import, and remove Compose stacks.
-  - `kiri_hive_secret`: create, rotate, drift-detect via SHA-256 digest, import, and delete AES-256-GCM encrypted external secrets (`value` or `value_base64`).
+  - `kiri_hive`: deploy, update (with optimistic concurrency `expected_revision`), scale in place (`service_replicas` via `/api/v1/hives/{name}/scale`), trigger rollouts on secret rotation (`triggers`), wait for steady/scaled convergence (`wait_for_steady`), import, and remove Compose stacks.
+  - `kiri_hive_secret`: create, rotate, drift-detect via sensitive SHA-256 digest, import, and delete AES-256-GCM encrypted external secrets (`value` or `value_base64`) with automatic `409 Conflict` retry while removed Hive tasks drain.
   - `kiri_hive_node_cordon`: declaratively cordon/uncordon Hive worker nodes with automatic uncordon on destroy.
 - **Kiri Hive data sources**: `data.kiri_hive`, `data.kiri_hive_nodes` (with label/arch/health/cordon filters, GPU inventory, and `wait_for` polling), `data.kiri_hive_routes`, `data.kiri_hive_secrets`, and `data.kiri_hive_plan` (live Compose dry-run validation).
-- **In-place Linux host join**: added `join_command` and `#cloud-config` `cloud_init_join` outputs (plus optional `install_version`) to `kiri_fleet_token` and `data.kiri_node_userdata` so stock Ubuntu/Debian/Rocky cloud VMs can join Kiri Fleet and Kiri Hive with zero disk wipe or custom OS snapshot.
+- **In-place Linux host join**: added `join_command`, `#cloud-config` `cloud_init_join`, and optional `install_version` to `kiri_fleet_token` and `data.kiri_node_userdata` so stock Ubuntu/Debian/Rocky cloud VMs can join Kiri Fleet and Kiri Hive with zero disk wipe or custom OS snapshot (preserving existing `v0.2.x` `kiri_fleet_token` state with zero plan diff on upgrade).
 - **v0.4.0-alpha.3 release artifacts**: added `bundle_url`, `manifest_url`, and `install_script_url` outputs to `data.kiri_node_userdata`.
 - End-to-end 3-node Hetzner Kiri Hive example ([examples/hive-hetzner](examples/hive-hetzner)) and Registry guide (`deploy-kiri-hive`).
 

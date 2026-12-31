@@ -49,7 +49,7 @@ resource "kiri_hive" "demo" {
 
   # Force a rolling deploy whenever the encrypted secret rotates.
   triggers = {
-    db_pass = kiri_hive_secret.db_pass.digest
+    db_pass = tostring(kiri_hive_secret.db_pass.version)
   }
 
   # Optional in-place scale override via POST /api/v1/hives/demo/scale.

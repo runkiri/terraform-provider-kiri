@@ -181,7 +181,7 @@ resource "kiri_hive" "demo" {
   YAML
 
   triggers = {
-    db_pass = kiri_hive_secret.db_pass.digest
+    db_pass = tostring(kiri_hive_secret.db_pass.version)
   }
 
   wait_for_steady = true

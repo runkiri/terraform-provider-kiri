@@ -255,7 +255,8 @@ func (d *fleetMachinesDataSource) Read(ctx context.Context, req datasource.ReadR
 			}
 			labelsMatch := true
 			for k, v := range wantLabels {
-				if m.Labels[k] != v {
+				actual, exists := m.Labels[k]
+				if !exists || actual != v {
 					labelsMatch = false
 					break
 				}

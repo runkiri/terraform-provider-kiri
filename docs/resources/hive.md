@@ -3,12 +3,12 @@
 page_title: "kiri_hive Resource - kiri"
 subcategory: ""
 description: |-
-  Deploys, updates, scales, and removes a declarative multi-node Docker Compose stack (Kiri Hive) on kiri-fleetd (POST /api/v1/hives, POST /api/v1/hives/{name}/scale, DELETE /api/v1/hives/{name}). Supports x-kiri placement/spread/domain/healthcheck extensions, zero-downtime rolling updates, encrypted external secrets (kiri_hive_secret), and optional in-place service replica overrides.
+  Deploys, updates, scales, and removes a declarative multi-node Docker Compose stack (Kiri Hive) on kiri-fleetd (POST /api/v1/hives, POST /api/v1/hives/{name}/scale, DELETE /api/v1/hives/{name}). Supports x-kiri placement/spread/domain/healthcheck extensions, zero-downtime rolling updates, encrypted external secrets (kiri_hive_secret), optimistic concurrency (expected_revision), and optional in-place service replica overrides.
 ---
 
 # kiri_hive (Resource)
 
-Deploys, updates, scales, and removes a declarative multi-node Docker Compose stack (**Kiri Hive**) on `kiri-fleetd` (`POST /api/v1/hives`, `POST /api/v1/hives/{name}/scale`, `DELETE /api/v1/hives/{name}`). Supports `x-kiri` placement/spread/domain/healthcheck extensions, zero-downtime rolling updates, encrypted external secrets (`kiri_hive_secret`), and optional in-place service replica overrides.
+Deploys, updates, scales, and removes a declarative multi-node Docker Compose stack (**Kiri Hive**) on `kiri-fleetd` (`POST /api/v1/hives`, `POST /api/v1/hives/{name}/scale`, `DELETE /api/v1/hives/{name}`). Supports `x-kiri` placement/spread/domain/healthcheck extensions, zero-downtime rolling updates, encrypted external secrets (`kiri_hive_secret`), optimistic concurrency (`expected_revision`), and optional in-place service replica overrides.
 
 ## Example Usage
 
@@ -64,7 +64,7 @@ resource "kiri_hive" "demo" {
 
   # Force a rolling deploy whenever the encrypted secret rotates.
   triggers = {
-    db_pass = kiri_hive_secret.db_pass.digest
+    db_pass = tostring(kiri_hive_secret.db_pass.version)
   }
 
   # Optional in-place scale override via POST /api/v1/hives/demo/scale.
@@ -85,15 +85,15 @@ resource "kiri_hive" "demo" {
 ### Required
 
 - `compose_yaml` (String) Docker Compose / Swarm YAML document (including optional `x-kiri` extensions) deployed to Kiri Hive.
-- `name` (String) Unique DNS-label-safe Hive name (for example `demo` or `payments`).
+- `name` (String) Unique canonical lowercase DNS-label Hive name (1 to 63 chars: `a-z`, `0-9`, single `-` separators, for example `demo` or `payments-api`).
 
 ### Optional
 
-- `env` (Map of String) Optional environment variable map used for `${VAR}` interpolation in `compose_yaml`.
+- `env` (Map of String, Sensitive) Optional environment variable map used for `${VAR}` interpolation in `compose_yaml`. Marked sensitive because interpolation values may contain credentials.
 - `profiles` (Set of String) Optional Compose profiles (`--profile`) to activate when translating `compose_yaml`.
 - `service_replicas` (Map of Number) Optional per-service replica overrides applied via `POST /api/v1/hives/{name}/scale`. Changing only values in this map scales services in place without rolling out a new revision.
-- `triggers` (Map of String) Optional map of arbitrary strings that, when changed, force a re-deploy of the Hive (for example `{ db_pass = kiri_hive_secret.db_pass.digest }` to roll containers when an external secret rotates).
-- `wait_for_steady` (Boolean) When `true`, wait after deploy/scale until the Hive reaches `status = "steady"` (failing early on `failed`, `rolled-back`, or `paused`). Defaults to `false`.
+- `triggers` (Map of String) Optional map of arbitrary strings that, when changed, force a re-deploy of the Hive (for example `{ db_pass = tostring(kiri_hive_secret.db_pass.version) }` to roll containers when an external secret rotates).
+- `wait_for_steady` (Boolean) When `true`, wait after deploy or scale until the Hive reaches `status = "steady"` and scaled services converge to their target ready task counts (failing early on `failed`, `rolled-back`, or `paused` during deploys). Defaults to `false`.
 - `wait_timeout` (String) Maximum duration to wait when `wait_for_steady = true`. Defaults to `5m`.
 
 ### Read-Only

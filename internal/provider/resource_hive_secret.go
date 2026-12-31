@@ -6,13 +6,16 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
+	"regexp"
 	"strings"
+	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -24,6 +27,8 @@ var (
 	_ resource.Resource                = (*hiveSecretResource)(nil)
 	_ resource.ResourceWithConfigure   = (*hiveSecretResource)(nil)
 	_ resource.ResourceWithImportState = (*hiveSecretResource)(nil)
+
+	hiveSecretNameRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9_-]*[a-z0-9])?$`)
 )
 
 type hiveSecretResource struct {
@@ -35,14 +40,15 @@ func NewHiveSecretResource() resource.Resource {
 }
 
 type hiveSecretModel struct {
-	ID          types.String `tfsdk:"id"`
-	Name        types.String `tfsdk:"name"`
-	Value       types.String `tfsdk:"value"`
-	ValueBase64 types.String `tfsdk:"value_base64"`
-	Version     types.Int64  `tfsdk:"version"`
-	Digest      types.String `tfsdk:"digest"`
-	ByteLen     types.Int64  `tfsdk:"byte_len"`
-	UpdatedAtMs types.Int64  `tfsdk:"updated_at_ms"`
+	ID            types.String `tfsdk:"id"`
+	Name          types.String `tfsdk:"name"`
+	Value         types.String `tfsdk:"value"`
+	ValueBase64   types.String `tfsdk:"value_base64"`
+	DeleteTimeout types.String `tfsdk:"delete_timeout"`
+	Version       types.Int64  `tfsdk:"version"`
+	Digest        types.String `tfsdk:"digest"`
+	ByteLen       types.Int64  `tfsdk:"byte_len"`
+	UpdatedAtMs   types.Int64  `tfsdk:"updated_at_ms"`
 }
 
 func (r *hiveSecretResource) Metadata(_ context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
@@ -51,7 +57,7 @@ func (r *hiveSecretResource) Metadata(_ context.Context, req resource.MetadataRe
 
 func (r *hiveSecretResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "Manages an encrypted, versioned Kiri Hive secret in `kiri-fleetd` (`PUT /api/v1/secrets/{name}`). Secrets are encrypted at rest with AES-256-GCM and mounted exclusively into worker container tmpfs at `/run/secrets/<name>` (mode `0400`).",
+		MarkdownDescription: "Manages an encrypted, versioned Kiri Hive secret in `kiri-fleetd` (`PUT /api/v1/secrets/{name}`). Secrets are encrypted at rest with AES-256-GCM and mounted exclusively into worker container tmpfs at `/run/secrets/<name>` (mode `0400`). Note: `kiri-fleetd` rejects deletion (`409 Conflict`) while any draining task or retained Hive revision still references the secret.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Computed:            true,
@@ -60,8 +66,12 @@ func (r *hiveSecretResource) Schema(_ context.Context, _ resource.SchemaRequest,
 			},
 			"name": schema.StringAttribute{
 				Required:            true,
-				MarkdownDescription: "Unique secret name (referenced by Compose `secrets:` with `external: true`).",
-				PlanModifiers:       []planmodifier.String{stringplanmodifier.RequiresReplace()},
+				MarkdownDescription: "Unique secret name (`a-z`, `0-9`, `-`, `_`, 1 to 63 chars, starting and ending with alphanumeric) referenced by Compose `secrets:` with `external: true`.",
+				Validators: []validator.String{
+					stringvalidator.LengthBetween(1, 63),
+					stringvalidator.RegexMatches(hiveSecretNameRe, "must contain only lowercase ASCII letters, digits, '-', and '_', starting and ending with a lowercase letter or digit"),
+				},
+				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
 			},
 			"value": schema.StringAttribute{
 				Optional:            true,
@@ -81,13 +91,20 @@ func (r *hiveSecretResource) Schema(_ context.Context, _ resource.SchemaRequest,
 					stringvalidator.LengthAtLeast(1),
 				},
 			},
+			"delete_timeout": schema.StringAttribute{
+				Optional:            true,
+				Computed:            true,
+				Default:             stringdefault.StaticString("60s"),
+				MarkdownDescription: "Maximum duration to retry `DELETE /api/v1/secrets/{name}` on HTTP `409 Conflict` while tasks from a removed Hive finish draining. Defaults to `60s`.",
+			},
 			"version": schema.Int64Attribute{
 				Computed:            true,
-				MarkdownDescription: "Monotonically increasing secret version assigned by `kiri-fleetd`.",
+				MarkdownDescription: "Monotonically increasing secret version assigned by `kiri-fleetd`. Pass `tostring(kiri_hive_secret.<name>.version)` into `kiri_hive.triggers` to roll containers on secret rotation without marking triggers sensitive.",
 			},
 			"digest": schema.StringAttribute{
 				Computed:            true,
-				MarkdownDescription: "Content digest (`sha256:<64 hex>`) returned by `kiri-fleetd`. Pass into `kiri_hive.triggers` to roll out containers on secret rotation.",
+				Sensitive:           true,
+				MarkdownDescription: "SHA-256 content digest (`sha256:<64 hex>`) returned by `kiri-fleetd` for Operator/Admin tokens. Marked sensitive because it is an unsalted digest of the secret bytes.",
 			},
 			"byte_len": schema.Int64Attribute{
 				Computed:            true,
@@ -166,13 +183,34 @@ func (r *hiveSecretResource) Create(ctx context.Context, req resource.CreateRequ
 		return
 	}
 
+	if _, err := parseDurationOrDefault(plan.DeleteTimeout, 60*time.Second); err != nil {
+		resp.Diagnostics.AddError("Invalid delete_timeout", err.Error())
+		return
+	}
+
 	putReq, err := buildPutSecretRequest(plan)
 	if err != nil {
 		resp.Diagnostics.AddError("Invalid Kiri Hive secret value", err.Error())
 		return
 	}
 
-	meta, err := client.PutHiveSecret(ctx, plan.Name.ValueString(), putReq)
+	name := plan.Name.ValueString()
+	existing, err := client.ListHiveSecrets(ctx)
+	if err != nil {
+		resp.Diagnostics.AddError("Failed to check existing Kiri Hive secrets", err.Error())
+		return
+	}
+	for _, s := range existing {
+		if s.Name == name {
+			resp.Diagnostics.AddError(
+				"Kiri Hive secret already exists",
+				fmt.Sprintf("secret %q already exists in kiri-fleetd; import it with `terraform import kiri_hive_secret.<name> %s` instead of overwriting it", name, name),
+			)
+			return
+		}
+	}
+
+	meta, err := client.PutHiveSecret(ctx, name, putReq)
 	if err != nil {
 		resp.Diagnostics.AddError("Failed to create Kiri Hive secret", err.Error())
 		return
@@ -237,9 +275,26 @@ func (r *hiveSecretResource) Update(ctx context.Context, req resource.UpdateRequ
 		return
 	}
 
-	var plan hiveSecretModel
+	var state, plan hiveSecretModel
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
 	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	if _, err := parseDurationOrDefault(plan.DeleteTimeout, 60*time.Second); err != nil {
+		resp.Diagnostics.AddError("Invalid delete_timeout", err.Error())
+		return
+	}
+
+	// Avoid bumping the server secret version if only delete_timeout changed.
+	if plan.Value.Equal(state.Value) && plan.ValueBase64.Equal(state.ValueBase64) {
+		plan.ID = state.ID
+		plan.Version = state.Version
+		plan.Digest = state.Digest
+		plan.ByteLen = state.ByteLen
+		plan.UpdatedAtMs = state.UpdatedAtMs
+		resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 		return
 	}
 
@@ -272,7 +327,35 @@ func (r *hiveSecretResource) Delete(ctx context.Context, req resource.DeleteRequ
 		return
 	}
 
-	if err := client.DeleteHiveSecret(ctx, state.ID.ValueString()); err != nil && !fleetclient.IsNotFound(err) {
+	timeout, err := parseDurationOrDefault(state.DeleteTimeout, 60*time.Second)
+	if err != nil {
+		timeout = 60 * time.Second
+	}
+
+	name := state.ID.ValueString()
+	var lastConflict error
+	err = waitUntil(ctx, timeout, 1*time.Second, func(ctx context.Context) (bool, error) {
+		delErr := client.DeleteHiveSecret(ctx, name)
+		if delErr == nil || fleetclient.IsNotFound(delErr) {
+			return true, nil
+		}
+		if fleetclient.IsConflict(delErr) {
+			lastConflict = delErr
+			return false, nil
+		}
+		if fleetclient.IsTransient(delErr) {
+			return false, nil
+		}
+		return false, delErr
+	})
+	if err != nil {
+		if lastConflict != nil {
+			resp.Diagnostics.AddError(
+				"Failed to delete Kiri Hive secret (still in use)",
+				fmt.Sprintf("%s. Wait for draining Hive tasks to terminate, or remove the referencing Hive if the secret is still pinned by a retained revision (timed out after %s)", lastConflict, timeout),
+			)
+			return
+		}
 		resp.Diagnostics.AddError("Failed to delete Kiri Hive secret", err.Error())
 	}
 }
@@ -280,4 +363,5 @@ func (r *hiveSecretResource) Delete(ctx context.Context, req resource.DeleteRequ
 func (r *hiveSecretResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), req.ID)...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("name"), req.ID)...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("delete_timeout"), "60s")...)
 }

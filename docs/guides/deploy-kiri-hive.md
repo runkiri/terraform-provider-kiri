@@ -209,7 +209,7 @@ resource "kiri_hive" "demo" {
   YAML
 
   triggers = {
-    db_pass = kiri_hive_secret.db_pass.digest
+    db_pass = tostring(kiri_hive_secret.db_pass.version)
   }
 
   wait_for_steady = true
@@ -237,6 +237,6 @@ output "hive_status" {
 ## Day-2 Operations in Terraform
 
 - **Scale a service in place** without editing `compose_yaml`: update `service_replicas = { api = 6 }` on `kiri_hive`. Terraform calls `POST /api/v1/hives/{name}/scale` directly.
-- **Rotate an encrypted secret**: change `kiri_hive_secret.db_pass.value` and reference `kiri_hive_secret.db_pass.digest` inside `kiri_hive.triggers` so Terraform automatically triggers a rolling deploy with the newly pinned secret version.
+- **Rotate an encrypted secret**: change `kiri_hive_secret.db_pass.value` and reference `tostring(kiri_hive_secret.db_pass.version)` inside `kiri_hive.triggers` so Terraform automatically triggers a rolling deploy with the newly pinned secret version.
 - **Maintenance windows**: add a `kiri_hive_node_cordon` resource for the target `machine_id` to pause new scheduling, and remove it (or set `cordoned = false`) when maintenance completes.
 - **Preflight CI validation**: use `data.kiri_hive_plan` to validate Compose syntax, secrets, domain conflicts, and cluster capacity before running `terraform apply`.

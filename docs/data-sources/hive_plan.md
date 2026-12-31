@@ -37,7 +37,7 @@ output "hive_plan" {
 
 ### Optional
 
-- `env` (Map of String) Optional environment variable map for `${VAR}` interpolation.
+- `env` (Map of String, Sensitive) Optional environment variable map for `${VAR}` interpolation. Marked sensitive because interpolation values may contain credentials.
 - `name` (String) Optional Hive name override (equivalent to `kirictl hive plan --name`).
 - `profiles` (Set of String) Optional Compose profiles to activate.
 

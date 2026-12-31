@@ -22,8 +22,9 @@ import (
 )
 
 var (
-	_ resource.Resource              = (*fleetTokenResource)(nil)
-	_ resource.ResourceWithConfigure = (*fleetTokenResource)(nil)
+	_ resource.Resource               = (*fleetTokenResource)(nil)
+	_ resource.ResourceWithConfigure  = (*fleetTokenResource)(nil)
+	_ resource.ResourceWithModifyPlan = (*fleetTokenResource)(nil)
 )
 
 type fleetTokenResource struct {
@@ -87,7 +88,7 @@ func (r *fleetTokenResource) Schema(_ context.Context, _ resource.SchemaRequest,
 				Computed:            true,
 				ElementType:         types.StringType,
 				MarkdownDescription: "Key-value labels automatically attached to machines joining with this token (and embedded into rendered `user_data`).",
-				PlanModifiers:       []planmodifier.Map{mapplanmodifier.RequiresReplace()},
+				PlanModifiers:       []planmodifier.Map{mapplanmodifier.UseStateForUnknown(), mapplanmodifier.RequiresReplace()},
 			},
 			"ttl_secs": schema.Int64Attribute{
 				Optional:            true,
@@ -134,9 +135,7 @@ func (r *fleetTokenResource) Schema(_ context.Context, _ resource.SchemaRequest,
 			},
 			"install_version": schema.StringAttribute{
 				Optional:            true,
-				Computed:            true,
-				Default:             stringdefault.StaticString(userdata.DefaultReleaseVersion),
-				MarkdownDescription: "Kiri Linux release tag pinned by `join_command` and `cloud_init_join` (defaults to `" + userdata.DefaultReleaseVersion + "`).",
+				MarkdownDescription: "Optional Kiri Linux release tag pinned by `join_command` and `cloud_init_join`. Defaults to `" + userdata.DefaultReleaseVersion + "` when omitted without modifying existing state on provider upgrades.",
 			},
 			"token": schema.StringAttribute{
 				Computed:            true,
@@ -183,12 +182,12 @@ func (r *fleetTokenResource) Schema(_ context.Context, _ resource.SchemaRequest,
 			"join_command": schema.StringAttribute{
 				Computed:            true,
 				Sensitive:           true,
-				MarkdownDescription: "Ready-to-run shell command (`install.sh join`) to enroll an existing Ubuntu/Debian/Rocky Linux server in place without wiping the disk.",
+				MarkdownDescription: "Ready-to-run shell command (`install.sh join`) to enroll an existing Ubuntu/Debian/Rocky Linux server in place without wiping the disk. Uses `hostname`, `mesh_port`, `labels`, and `install_version` (`endpoint`, `lan_iface`, and `lan_ip` apply only to immutable Kiri OS `user_data`).",
 			},
 			"cloud_init_join": schema.StringAttribute{
 				Computed:            true,
 				Sensitive:           true,
-				MarkdownDescription: "Ready-to-pass `#cloud-config` YAML (`runcmd`) for stock Ubuntu/Debian cloud VMs (Hetzner, AWS, GCP, DigitalOcean, Proxmox) to join Kiri Fleet and Kiri Hive in place with zero custom OS snapshot.",
+				MarkdownDescription: "Ready-to-pass `#cloud-config` YAML (`runcmd`) for stock Ubuntu/Debian cloud VMs (Hetzner, AWS, GCP, DigitalOcean, Proxmox) to join Kiri Fleet and Kiri Hive in place with zero custom OS snapshot. Uses `hostname`, `mesh_port`, `labels`, and `install_version`.",
 			},
 			"used_count": schema.Int64Attribute{
 				Computed:            true,
@@ -209,6 +208,50 @@ func (r *fleetTokenResource) Schema(_ context.Context, _ resource.SchemaRequest,
 
 func (r *fleetTokenResource) Configure(_ context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
 	r.pd = providerDataFrom(req.ProviderData, &resp.Diagnostics)
+}
+
+func (r *fleetTokenResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	// Only preserve/compute rendered outputs on in-place plans for existing tokens.
+	if req.State.Raw.IsNull() || req.Plan.Raw.IsNull() {
+		return
+	}
+
+	var state, plan fleetTokenModel
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	// If token credentials are known in state, compute all rendered outputs deterministically
+	// so provider upgrades or install_version edits never mark user_data unknown and force VM replacement.
+	if state.Token.IsNull() || state.Token.IsUnknown() ||
+		state.ControllerURL.IsNull() || state.ControllerURL.IsUnknown() ||
+		state.CAFingerprint.IsNull() || state.CAFingerprint.IsUnknown() {
+		return
+	}
+
+	// Preserve immutable server attributes from state unless replacement is already planned.
+	plan.UsedCount = state.UsedCount
+	plan.Revoked = state.Revoked
+
+	if plan.Hostname.IsUnknown() || plan.Endpoint.IsUnknown() || plan.MeshPort.IsUnknown() ||
+		plan.LanIface.IsUnknown() || plan.LanIP.IsUnknown() || plan.InstallVersion.IsUnknown() ||
+		plan.Labels.IsUnknown() {
+		return
+	}
+
+	labels := mapToStringMap(ctx, plan.Labels, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	plan.Token = state.Token
+	plan.ControllerURL = state.ControllerURL
+	plan.CAFingerprint = state.CAFingerprint
+	renderTokenUserData(ctx, &plan, labels)
+
+	resp.Diagnostics.Append(resp.Plan.Set(ctx, &plan)...)
 }
 
 func renderTokenUserData(ctx context.Context, m *fleetTokenModel, labels map[string]string) {

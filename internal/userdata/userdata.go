@@ -22,6 +22,9 @@ const (
 // Params configures Kiri Linux bootstrap user-data consumed by kiri-initd on first boot
 // (Hetzner IMDS, AWS IMDSv2, GCP Metadata, DigitalOcean Metadata, Azure IMDS, Proxmox NoCloud)
 // as well as in-place Linux host join commands (`install.sh join`).
+//
+// Note: Endpoint, LanIface, and LanIP apply only to immutable Kiri OS user-data (`KV`, `TOML`,
+// `Base64`); `install.sh join` does not accept those flags.
 type Params struct {
 	Version       string
 	FleetURL      string
@@ -42,6 +45,30 @@ type Rendered struct {
 	Base64        string
 	JoinCommand   string
 	CloudInitJoin string
+}
+
+// NormalizeVersion ensures a non-empty release tag carries a leading "v" prefix.
+func NormalizeVersion(version string) string {
+	v := strings.TrimSpace(version)
+	if v == "" {
+		return DefaultReleaseVersion
+	}
+	if !strings.HasPrefix(v, "v") {
+		v = "v" + v
+	}
+	return v
+}
+
+func sanitizeKVValue(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return strings.TrimSpace(b.String())
 }
 
 func sortedLabelsString(labels map[string]string) string {
@@ -70,14 +97,15 @@ func Render(p Params) Rendered {
 	var kvLines []string
 	var tomlLines []string
 
-	fleetURL := strings.TrimSpace(p.FleetURL)
-	caFP := strings.TrimSpace(p.CAFingerprint)
-	joinToken := strings.TrimSpace(p.JoinToken)
-	hostname := strings.TrimSpace(p.Hostname)
-	endpoint := strings.TrimSpace(p.Endpoint)
-	lanIface := strings.TrimSpace(p.LanIface)
-	lanIP := strings.TrimSpace(p.LanIP)
-	joinedLabels := sortedLabelsString(p.Labels)
+	fleetURL := sanitizeKVValue(p.FleetURL)
+	caFP := sanitizeKVValue(p.CAFingerprint)
+	joinToken := sanitizeKVValue(p.JoinToken)
+	hostname := sanitizeKVValue(p.Hostname)
+	endpoint := sanitizeKVValue(p.Endpoint)
+	lanIface := sanitizeKVValue(p.LanIface)
+	lanIP := sanitizeKVValue(p.LanIP)
+	rawLabels := sortedLabelsString(p.Labels)
+	kvLabels := sanitizeKVValue(rawLabels)
 
 	if fleetURL != "" {
 		kvLines = append(kvLines, "kiri.fleet="+fleetURL)
@@ -111,9 +139,9 @@ func Render(p Params) Rendered {
 		kvLines = append(kvLines, "kiri.lan_ip="+lanIP)
 		tomlLines = append(tomlLines, fmt.Sprintf("lan_ip = %q", lanIP))
 	}
-	if joinedLabels != "" {
-		kvLines = append(kvLines, "kiri.labels="+joinedLabels)
-		tomlLines = append(tomlLines, fmt.Sprintf("labels = %q", joinedLabels))
+	if kvLabels != "" {
+		kvLines = append(kvLines, "kiri.labels="+kvLabels)
+		tomlLines = append(tomlLines, fmt.Sprintf("labels = %q", kvLabels))
 	}
 
 	kv := ""
@@ -129,10 +157,7 @@ func Render(p Params) Rendered {
 	joinCmd := ""
 	cloudInitJoin := ""
 	if fleetURL != "" && caFP != "" && joinToken != "" {
-		ver := strings.TrimSpace(p.Version)
-		if ver == "" {
-			ver = DefaultReleaseVersion
-		}
+		ver := NormalizeVersion(p.Version)
 		installURL := fmt.Sprintf("%s/%s/scripts/install.sh", githubRawBase, ver)
 		args := []string{
 			"join",
@@ -147,13 +172,19 @@ func Render(p Params) Rendered {
 		if p.MeshPort > 0 {
 			args = append(args, "--mesh-port", strconv.FormatInt(p.MeshPort, 10))
 		}
-		if joinedLabels != "" {
-			args = append(args, "--labels", shellQuote(joinedLabels))
+		if rawLabels != "" {
+			args = append(args, "--labels", shellQuote(rawLabels))
 		}
-		joinCmd = fmt.Sprintf("curl -fsSL %s | sudo sh -s -- %s", shellQuote(installURL), strings.Join(args, " "))
+		// Download to a temporary file before invoking sh so HTTP/network errors fail non-zero
+		// instead of being masked by `curl | sudo sh` exiting 0 on empty stdin.
+		joinCmd = fmt.Sprintf(
+			"tmp=$(mktemp) && trap 'rm -f \"$tmp\"' EXIT && curl -fsSL %s -o \"$tmp\" && sudo sh \"$tmp\" %s",
+			shellQuote(installURL),
+			strings.Join(args, " "),
+		)
 		// Encode the shell command as a JSON string (valid YAML 1.2 scalar) to avoid YAML injection.
 		yamlCmd, _ := json.Marshal(joinCmd)
-		cloudInitJoin = fmt.Sprintf("#cloud-config\npackage_update: false\nruncmd:\n  - [\"sh\", \"-c\", %s]\n", string(yamlCmd))
+		cloudInitJoin = fmt.Sprintf("#cloud-config\npackage_update: false\nruncmd:\n  - [\"sh\", \"-eu\", \"-c\", %s]\n", string(yamlCmd))
 	}
 
 	return Rendered{
@@ -190,10 +221,7 @@ func NormalizeArch(arch string) string {
 
 // Artifacts returns the official Kiri Linux release artifact URLs for a version and architecture.
 func Artifacts(version, arch string) ReleaseArtifacts {
-	v := strings.TrimSpace(version)
-	if v == "" {
-		v = DefaultReleaseVersion
-	}
+	v := NormalizeVersion(version)
 	a := NormalizeArch(arch)
 	base := fmt.Sprintf("%s/%s", githubReleaseBase, v)
 	return ReleaseArtifacts{

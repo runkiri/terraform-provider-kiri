@@ -8,34 +8,40 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 
 	"github.com/runkiri/terraform-provider-kiri/internal/fleetclient"
 )
 
 type fakeHiveState struct {
-	mu          sync.Mutex
-	token       string
-	caFP        string
-	deployCalls int
-	scaleCalls  int
-	nodes       map[string]fleetclient.HiveNodeInfo
-	secrets     map[string]fleetclient.HiveSecretMetadata
-	hives       map[string]*fleetclient.HiveDetailResponse
-	routeGen    int64
+	mu                  sync.Mutex
+	token               string
+	caFP                string
+	deployCalls         int
+	scaleCalls          int
+	lastExpectedRev     *int64
+	secretDelete409Left map[string]int
+	forceFailHive       string
+	nodes               map[string]fleetclient.HiveNodeInfo
+	secrets             map[string]fleetclient.HiveSecretMetadata
+	hives               map[string]*fleetclient.HiveDetailResponse
+	routeGen            int64
 }
 
 func newFakeHiveFleet(t *testing.T) (*httptest.Server, *fakeHiveState) {
 	t.Helper()
 	vram := int64(24576)
 	st := &fakeHiveState{
-		token:    "hive-admin-token",
-		routeGen: 1,
+		token:               "hive-admin-token",
+		routeGen:            1,
+		secretDelete409Left: map[string]int{},
 		nodes: map[string]fleetclient.HiveNodeInfo{
 			"km-hive-1": {
 				MachineID:          "km-hive-1",
@@ -162,6 +168,12 @@ func newFakeHiveFleet(t *testing.T) (*httptest.Server, *fakeHiveState) {
 				http.Error(w, `{"error":"secret not found"}`, 404)
 				return
 			}
+			// Simulate real kiri-fleetd returning 409 SecretInUse while removed Hive tasks drain.
+			if left := st.secretDelete409Left[segs[1]]; left > 0 {
+				st.secretDelete409Left[segs[1]] = left - 1
+				http.Error(w, `{"error":"secret is still referenced by draining hive tasks"}`, http.StatusConflict)
+				return
+			}
 			delete(st.secrets, segs[1])
 			writeJSON(200, map[string]bool{"ok": true})
 
@@ -202,6 +214,7 @@ func newFakeHiveFleet(t *testing.T) (*httptest.Server, *fakeHiveState) {
 			var req fleetclient.HiveDeployRequest
 			_ = json.NewDecoder(r.Body).Decode(&req)
 			st.deployCalls++
+			st.lastExpectedRev = req.ExpectedRevision
 			name := req.HiveName
 			if name == "" {
 				name = "demo"
@@ -210,6 +223,10 @@ func newFakeHiveFleet(t *testing.T) (*httptest.Server, *fakeHiveState) {
 			nextRev := int64(1)
 			revisions := map[string]json.RawMessage{}
 			if existing, ok := st.hives[name]; ok {
+				if req.ExpectedRevision != nil && *req.ExpectedRevision != existing.Hive.LatestRevision() {
+					http.Error(w, `{"error":"revision conflict"}`, http.StatusConflict)
+					return
+				}
 				prev := existing.Hive.ActiveRevision
 				prevRev = &prev
 				nextRev = existing.Hive.LatestRevision() + 1
@@ -217,9 +234,18 @@ func newFakeHiveFleet(t *testing.T) (*httptest.Server, *fakeHiveState) {
 					revisions[k] = v
 				}
 			}
-			revisions[fmt.Sprintf("%d", nextRev)] = json.RawMessage(`{}`)
+			specJSON := json.RawMessage(`{"name":"` + name + `","services":{"api":{"replicas":1}}}`)
+			revisions[fmt.Sprintf("%d", nextRev)] = specJSON
 			st.routeGen++
 			meshIP := "10.100.0.12"
+			status := "steady"
+			var events []fleetclient.HiveDeploymentEvent
+			if st.forceFailHive == name {
+				status = "failed"
+				events = []fleetclient.HiveDeploymentEvent{
+					{Hive: name, Revision: nextRev, Kind: "deploy-failed", Message: "container exited with status 1"},
+				}
+			}
 			routes := fleetclient.HivePublishedRouteTable{
 				Generation:      st.routeGen,
 				AckedGeneration: st.routeGen,
@@ -239,10 +265,11 @@ func newFakeHiveFleet(t *testing.T) (*httptest.Server, *fakeHiveState) {
 					Name:                    name,
 					ActiveRevision:          nextRev,
 					PreviousRevision:        prevRev,
-					Status:                  "steady",
+					Status:                  status,
 					Revisions:               revisions,
 					ServiceReplicaOverrides: map[string]int64{},
 				},
+				ActiveSpec: specJSON,
 				Tasks: []fleetclient.HiveTaskRecord{
 					{
 						TaskID:    "t-api-1",
@@ -256,6 +283,7 @@ func newFakeHiveFleet(t *testing.T) (*httptest.Server, *fakeHiveState) {
 						MeshIP:    &meshIP,
 					},
 				},
+				Events: events,
 				Routes: routes,
 			}
 			st.hives[name] = det
@@ -286,7 +314,6 @@ func newFakeHiveFleet(t *testing.T) (*httptest.Server, *fakeHiveState) {
 				det.Hive.ServiceReplicaOverrides = map[string]int64{}
 			}
 			det.Hive.ServiceReplicaOverrides[req.Service] = req.Replicas
-			// Synthesize matching tasks count for the scaled service.
 			var kept []fleetclient.HiveTaskRecord
 			for _, tk := range det.Tasks {
 				if tk.Service != req.Service {
@@ -316,6 +343,8 @@ func newFakeHiveFleet(t *testing.T) (*httptest.Server, *fakeHiveState) {
 				return
 			}
 			delete(st.hives, segs[1])
+			// Simulate async task drain causing 409 SecretInUse on the first 2 secret deletes.
+			st.secretDelete409Left["db_pass"] = 2
 			writeJSON(200, fleetclient.HiveActionResponse{OK: true, EffectsCount: 1})
 
 		case r.Method == http.MethodGet && path == "hive-routes":
@@ -370,8 +399,6 @@ provider "kiri" {
 		ProtoV6ProviderFactories: testProtoV6Factories(),
 		Steps: []resource.TestStep{
 			{
-				// Step 1: Secrets (UTF-8 + base64), node discovery (with GPU + label filters),
-				// dry-run plan, Hive deploy with wait_for_steady, live read + routes, and node cordon.
 				Config: providerCfg + fmt.Sprintf(`
 data "kiri_hive_nodes" "all" {
   labels        = { provider = "hetzner", region = "eu" }
@@ -386,6 +413,10 @@ data "kiri_hive_nodes" "schedulable" {
   healthy_only     = true
   exclude_cordoned = true
   depends_on       = [kiri_hive_node_cordon.maint]
+}
+
+data "kiri_hive_nodes" "missing_empty_label" {
+  labels = { nonexistent = "" }
 }
 
 data "kiri_hive_nodes" "db" {
@@ -422,7 +453,7 @@ resource "kiri_hive" "demo" {
   compose_yaml    = %q
   env             = { APP_ENV = "prod" }
   profiles        = ["web"]
-  triggers        = { db_pass = kiri_hive_secret.db_pass.digest }
+  triggers        = { db_pass = tostring(kiri_hive_secret.db_pass.version) }
   wait_for_steady = true
   wait_timeout    = "30s"
   depends_on      = [kiri_hive_secret.db_pass]
@@ -447,6 +478,7 @@ resource "kiri_hive_node_cordon" "maint" {
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr("data.kiri_hive_nodes.all", "ids.#", "3"),
 					resource.TestCheckResourceAttr("data.kiri_hive_nodes.schedulable", "ids.#", "2"),
+					resource.TestCheckResourceAttr("data.kiri_hive_nodes.missing_empty_label", "ids.#", "0"),
 					resource.TestCheckResourceAttr("data.kiri_hive_nodes.db", "ids.0", "km-hive-1"),
 					resource.TestCheckResourceAttr("data.kiri_hive_nodes.db", "nodes.0.gpus.#", "1"),
 					resource.TestCheckResourceAttr("data.kiri_hive_nodes.db", "nodes.0.gpus.0.model", "RTX 4090"),
@@ -484,7 +516,7 @@ resource "kiri_hive" "demo" {
   compose_yaml     = %q
   env              = { APP_ENV = "prod" }
   profiles         = ["web"]
-  triggers         = { db_pass = kiri_hive_secret.db_pass.digest }
+  triggers         = { db_pass = tostring(kiri_hive_secret.db_pass.version) }
   service_replicas = { api = 3 }
   wait_for_steady  = true
   wait_timeout     = "30s"
@@ -502,7 +534,8 @@ resource "kiri_hive_node_cordon" "maint" {
 				),
 			},
 			{
-				// Step 3: Rotate secret -> triggers changes -> forces Hive rolling re-deploy to revision 2!
+				// Step 3: Rotate secret -> triggers changes -> forces Hive rolling re-deploy to revision 2
+				// with expected_revision = 1!
 				Config: providerCfg + fmt.Sprintf(`
 resource "kiri_hive_secret" "db_pass" {
   name  = "db_pass"
@@ -514,7 +547,7 @@ resource "kiri_hive" "demo" {
   compose_yaml    = %q
   env             = { APP_ENV = "prod" }
   profiles        = ["web"]
-  triggers        = { db_pass = kiri_hive_secret.db_pass.digest }
+  triggers        = { db_pass = tostring(kiri_hive_secret.db_pass.version) }
   wait_for_steady = true
   wait_timeout    = "30s"
 }
@@ -560,13 +593,164 @@ resource "kiri_hive_node_cordon" "maint" {
 	if st.scaleCalls != 1 {
 		t.Fatalf("expected exactly 1 in-place scale call, got %d", st.scaleCalls)
 	}
+	if st.lastExpectedRev == nil || *st.lastExpectedRev != 1 {
+		t.Fatalf("expected optimistic concurrency expected_revision=1 on update, got %v", st.lastExpectedRev)
+	}
 	if len(st.hives) != 0 {
 		t.Fatalf("expected all hives removed on destroy, remaining: %d", len(st.hives))
 	}
 	if len(st.secrets) != 0 {
-		t.Fatalf("expected all secrets deleted on destroy, remaining: %d", len(st.secrets))
+		t.Fatalf("expected all secrets deleted on destroy (after 409 drain retries), remaining: %d", len(st.secrets))
 	}
 	if st.nodes["km-hive-3"].Cordoned {
 		t.Fatalf("expected km-hive-3 to be uncordoned on destroy")
 	}
+}
+
+func TestHiveGuardrailsAndPartialState(t *testing.T) {
+	srv, st := newFakeHiveFleet(t)
+	defer srv.Close()
+
+	// Pre-seed an unmanaged Hive and secret to verify Create refuses to overwrite them.
+	st.mu.Lock()
+	st.hives["existing-hive"] = &fleetclient.HiveDetailResponse{
+		Hive: fleetclient.HiveRecord{Name: "existing-hive", ActiveRevision: 1, Status: "steady"},
+	}
+	st.secrets["existing_sec"] = fleetclient.HiveSecretMetadata{Name: "existing_sec", Version: 1}
+	st.forceFailHive = "flaky-hive"
+	st.mu.Unlock()
+
+	providerCfg := fmt.Sprintf(`
+provider "kiri" {
+  fleet_url            = %q
+  fleet_token          = %q
+  fleet_ca_fingerprint = %q
+}
+`, srv.URL, st.token, st.caFP)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testProtoV6Factories(),
+		Steps: []resource.TestStep{
+			{
+				// Non-canonical Hive name rejected at plan time.
+				Config: providerCfg + `
+resource "kiri_hive" "bad" {
+  name         = "My_App"
+  compose_yaml = "services:\n  api:\n    image: nginx:1.27\n"
+}
+`,
+				ExpectError: regexp.MustCompile(`canonical lowercase DNS label`),
+			},
+			{
+				// Repeated dash rejected at plan time.
+				Config: providerCfg + `
+resource "kiri_hive" "bad2" {
+  name         = "my--app"
+  compose_yaml = "services:\n  api:\n    image: nginx:1.27\n"
+}
+`,
+				ExpectError: regexp.MustCompile(`canonical lowercase DNS label`),
+			},
+			{
+				// Unmanaged existing Hive is not overwritten on Create.
+				Config: providerCfg + `
+resource "kiri_hive" "existing" {
+  name         = "existing-hive"
+  compose_yaml = "services:\n  api:\n    image: nginx:1.27\n"
+}
+`,
+				ExpectError: regexp.MustCompile(`already exists in kiri-fleetd`),
+			},
+			{
+				// Unmanaged existing secret is not overwritten on Create.
+				Config: providerCfg + `
+resource "kiri_hive_secret" "existing" {
+  name  = "existing_sec"
+  value = "do-not-clobber"
+}
+`,
+				ExpectError: regexp.MustCompile(`already exists in kiri-fleetd`),
+			},
+			{
+				// Deploy succeeds then wait_for_steady fails -> state MUST be persisted so destroy cleans it up!
+				Config: providerCfg + `
+resource "kiri_hive" "flaky" {
+  name            = "flaky-hive"
+  compose_yaml    = "services:\n  api:\n    image: nginx:1.27\n"
+  wait_for_steady = true
+  wait_timeout    = "5s"
+}
+`,
+				ExpectError: regexp.MustCompile(`did not converge \(failed`),
+			},
+		},
+	})
+
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if _, leaked := st.hives["flaky-hive"]; leaked {
+		t.Fatalf("expected flaky-hive to be tracked in state after failed wait_for_steady and cleaned up on destroy")
+	}
+}
+
+func TestFleetTokenNoChurnOnInstallVersionOrUnsetLabels(t *testing.T) {
+	srv, st := newFakeFleet(t)
+	defer srv.Close()
+
+	providerCfg := fmt.Sprintf(`
+provider "kiri" {
+  fleet_url            = %q
+  fleet_token          = %q
+  fleet_ca_fingerprint = %q
+}
+`, srv.URL, st.token, st.caFP)
+
+	var initialUserData string
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testProtoV6Factories(),
+		Steps: []resource.TestStep{
+			{
+				// Token with NO labels and NO install_version (mirrors v0.2.1 configs).
+				Config: providerCfg + `
+resource "kiri_fleet_token" "minimal" {
+  label = "minimal"
+}
+`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("kiri_fleet_token.minimal", "label", "minimal"),
+					resource.TestCheckNoResourceAttr("kiri_fleet_token.minimal", "install_version"),
+					resource.TestCheckResourceAttrSet("kiri_fleet_token.minimal", "user_data"),
+					resource.TestCheckResourceAttrSet("kiri_fleet_token.minimal", "join_command"),
+					resource.TestCheckResourceAttrWith("kiri_fleet_token.minimal", "user_data", func(v string) error {
+						initialUserData = v
+						return nil
+					}),
+				),
+			},
+			{
+				// Setting install_version in place MUST update only join_command/cloud_init_join
+				// and MUST NOT replace the token or change user_data!
+				Config: providerCfg + `
+resource "kiri_fleet_token" "minimal" {
+  label           = "minimal"
+  install_version = "v0.4.0-alpha.4"
+}
+`,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction("kiri_fleet_token.minimal", plancheck.ResourceActionUpdate),
+					},
+				},
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("kiri_fleet_token.minimal", "install_version", "v0.4.0-alpha.4"),
+					resource.TestCheckResourceAttrWith("kiri_fleet_token.minimal", "user_data", func(v string) error {
+						if v != initialUserData {
+							return fmt.Errorf("user_data changed when only install_version changed: got %q want %q", v, initialUserData)
+						}
+						return nil
+					}),
+				),
+			},
+		},
+	})
 }

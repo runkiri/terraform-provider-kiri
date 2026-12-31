@@ -8,7 +8,7 @@ import (
 
 func TestRenderFormats(t *testing.T) {
 	r := Render(Params{
-		Version:       "v0.4.0-alpha.3",
+		Version:       "0.4.0-alpha.3", // leading "v" should be normalized automatically
 		FleetURL:      "https://fleet.example.com:8443",
 		CAFingerprint: strings.Repeat("a", 64),
 		JoinToken:     "kjt_secret123",
@@ -49,8 +49,7 @@ func TestRenderFormats(t *testing.T) {
 	}
 
 	for _, want := range []string{
-		"https://raw.githubusercontent.com/libracoder/kiri-linux/v0.4.0-alpha.3/scripts/install.sh",
-		"| sudo sh -s -- join",
+		"tmp=$(mktemp) && trap 'rm -f \"$tmp\"' EXIT && curl -fsSL 'https://raw.githubusercontent.com/libracoder/kiri-linux/v0.4.0-alpha.3/scripts/install.sh' -o \"$tmp\" && sudo sh \"$tmp\" join",
 		"--version 'v0.4.0-alpha.3'",
 		"--fleet 'https://fleet.example.com:8443'",
 		"--ca-fp '" + strings.Repeat("a", 64) + "'",
@@ -64,20 +63,23 @@ func TestRenderFormats(t *testing.T) {
 		}
 	}
 
-	if !strings.HasPrefix(r.CloudInitJoin, "#cloud-config\n") || !strings.Contains(r.CloudInitJoin, "runcmd:\n") {
+	if !strings.HasPrefix(r.CloudInitJoin, "#cloud-config\n") || !strings.Contains(r.CloudInitJoin, `["sh", "-eu", "-c", `) {
 		t.Fatalf("unexpected CloudInitJoin:\n%s", r.CloudInitJoin)
 	}
 }
 
-func TestRenderShellQuotingSafety(t *testing.T) {
+func TestRenderShellQuotingAndControlCharSafety(t *testing.T) {
 	r := Render(Params{
 		FleetURL:      "https://fleet.example.com:8443",
 		CAFingerprint: strings.Repeat("b", 64),
 		JoinToken:     "kjt_tok",
-		Hostname:      "node'$(id)",
+		Hostname:      "node'$(id)\nkiri.fleet=evil",
 		Labels:        map[string]string{"note": "a'b\"c"},
 	})
-	if !strings.Contains(r.JoinCommand, `'node'\''$(id)'`) {
+	if strings.Contains(r.KV, "\nkiri.fleet=evil") {
+		t.Fatalf("control chars injected extra line into KV:\n%s", r.KV)
+	}
+	if !strings.Contains(r.JoinCommand, `'node'\''$(id)kiri.fleet=evil'`) {
 		t.Fatalf("expected single-quote escaping in JoinCommand, got: %s", r.JoinCommand)
 	}
 	if !strings.Contains(r.CloudInitJoin, `\"c`) {
@@ -86,9 +88,9 @@ func TestRenderShellQuotingSafety(t *testing.T) {
 }
 
 func TestArtifacts(t *testing.T) {
-	arm := Artifacts("v0.4.0-alpha.3", "arm64")
-	if arm.Arch != "aarch64" {
-		t.Fatalf("expected aarch64, got %s", arm.Arch)
+	arm := Artifacts("0.4.0-alpha.3", "arm64")
+	if arm.Version != "v0.4.0-alpha.3" || arm.Arch != "aarch64" {
+		t.Fatalf("expected v0.4.0-alpha.3 / aarch64, got %+v", arm)
 	}
 	if !strings.HasSuffix(arm.CloudRawGzURL, "/v0.4.0-alpha.3/kiri-linux-v0.4.0-alpha.3-aarch64-cloud.raw.gz") {
 		t.Fatalf("unexpected cloud url: %s", arm.CloudRawGzURL)

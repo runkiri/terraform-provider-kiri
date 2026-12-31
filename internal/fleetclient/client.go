@@ -60,6 +60,27 @@ func IsNotFound(err error) bool {
 	return errors.As(err, &ae) && ae.Status == http.StatusNotFound
 }
 
+// IsConflict reports whether err is a 409 Conflict from kiri-fleetd.
+func IsConflict(err error) bool {
+	var ae *APIError
+	return errors.As(err, &ae) && ae.Status == http.StatusConflict
+}
+
+// IsTransient reports whether err is a retryable transport error or 5xx/429 server error.
+func IsTransient(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	var ae *APIError
+	if errors.As(err, &ae) {
+		return ae.Status == http.StatusTooManyRequests || ae.Status >= 500
+	}
+	return true
+}
+
 // New constructs a kiri-fleetd API client with optional SHA-256 CA fingerprint pinning or custom CA.
 func New(cfg Config) (*Client, error) {
 	endpoint := strings.TrimRight(strings.TrimSpace(cfg.Endpoint), "/")
@@ -213,7 +234,7 @@ func (c *Client) doJSON(ctx context.Context, method, path string, reqBody, out a
 		return nil
 	}
 	if err := json.Unmarshal(data, out); err != nil {
-		return fmt.Errorf("decode %s %s response: %w (body: %s)", method, path, err, strings.TrimSpace(string(data)))
+		return fmt.Errorf("decode %s %s response (%d bytes): %w", method, path, len(data), err)
 	}
 	return nil
 }

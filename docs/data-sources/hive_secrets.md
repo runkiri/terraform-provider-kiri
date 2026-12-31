@@ -35,7 +35,7 @@ output "secret_names" {
 Read-Only:
 
 - `byte_len` (Number)
-- `digest` (String)
+- `digest` (String, Sensitive)
 - `name` (String)
 - `updated_at_ms` (Number)
 - `version` (Number)

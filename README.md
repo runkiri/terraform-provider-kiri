@@ -63,7 +63,7 @@ resource "kiri_hive_secret" "db_pass" {
 resource "kiri_hive" "demo" {
   name            = "demo"
   compose_yaml    = file("${path.module}/compose.yml")
-  triggers        = { db_pass = kiri_hive_secret.db_pass.digest }
+  triggers        = { db_pass = tostring(kiri_hive_secret.db_pass.version) }
   wait_for_steady = true
   depends_on      = [data.kiri_hive_nodes.workers, kiri_hive_secret.db_pass]
 }

@@ -3,9 +3,11 @@ package provider
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"sort"
 	"time"
 
+	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -15,6 +17,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"github.com/runkiri/terraform-provider-kiri/internal/fleetclient"
@@ -24,6 +27,10 @@ var (
 	_ resource.Resource                = (*hiveResource)(nil)
 	_ resource.ResourceWithConfigure   = (*hiveResource)(nil)
 	_ resource.ResourceWithImportState = (*hiveResource)(nil)
+
+	// Matches kiri-hive-compose's canonical normalized DNS-label hive name (no uppercase, underscores,
+	// leading/trailing hyphens, or repeated consecutive hyphens).
+	hiveNameRe = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 )
 
 type hiveResource struct {
@@ -108,7 +115,7 @@ func (r *hiveResource) Metadata(_ context.Context, req resource.MetadataRequest,
 
 func (r *hiveResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "Deploys, updates, scales, and removes a declarative multi-node Docker Compose stack (**Kiri Hive**) on `kiri-fleetd` (`POST /api/v1/hives`, `POST /api/v1/hives/{name}/scale`, `DELETE /api/v1/hives/{name}`). Supports `x-kiri` placement/spread/domain/healthcheck extensions, zero-downtime rolling updates, encrypted external secrets (`kiri_hive_secret`), and optional in-place service replica overrides.",
+		MarkdownDescription: "Deploys, updates, scales, and removes a declarative multi-node Docker Compose stack (**Kiri Hive**) on `kiri-fleetd` (`POST /api/v1/hives`, `POST /api/v1/hives/{name}/scale`, `DELETE /api/v1/hives/{name}`). Supports `x-kiri` placement/spread/domain/healthcheck extensions, zero-downtime rolling updates, encrypted external secrets (`kiri_hive_secret`), optimistic concurrency (`expected_revision`), and optional in-place service replica overrides.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Computed:            true,
@@ -117,8 +124,12 @@ func (r *hiveResource) Schema(_ context.Context, _ resource.SchemaRequest, resp 
 			},
 			"name": schema.StringAttribute{
 				Required:            true,
-				MarkdownDescription: "Unique DNS-label-safe Hive name (for example `demo` or `payments`).",
-				PlanModifiers:       []planmodifier.String{stringplanmodifier.RequiresReplace()},
+				MarkdownDescription: "Unique canonical lowercase DNS-label Hive name (1 to 63 chars: `a-z`, `0-9`, single `-` separators, for example `demo` or `payments-api`).",
+				Validators: []validator.String{
+					stringvalidator.LengthBetween(1, 63),
+					stringvalidator.RegexMatches(hiveNameRe, "must be a canonical lowercase DNS label (a-z, 0-9, single '-' separators, starting and ending with alphanumeric)"),
+				},
+				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
 			},
 			"compose_yaml": schema.StringAttribute{
 				Required:            true,
@@ -126,8 +137,9 @@ func (r *hiveResource) Schema(_ context.Context, _ resource.SchemaRequest, resp 
 			},
 			"env": schema.MapAttribute{
 				Optional:            true,
+				Sensitive:           true,
 				ElementType:         types.StringType,
-				MarkdownDescription: "Optional environment variable map used for `${VAR}` interpolation in `compose_yaml`.",
+				MarkdownDescription: "Optional environment variable map used for `${VAR}` interpolation in `compose_yaml`. Marked sensitive because interpolation values may contain credentials.",
 			},
 			"profiles": schema.SetAttribute{
 				Optional:            true,
@@ -142,13 +154,13 @@ func (r *hiveResource) Schema(_ context.Context, _ resource.SchemaRequest, resp 
 			"triggers": schema.MapAttribute{
 				Optional:            true,
 				ElementType:         types.StringType,
-				MarkdownDescription: "Optional map of arbitrary strings that, when changed, force a re-deploy of the Hive (for example `{ db_pass = kiri_hive_secret.db_pass.digest }` to roll containers when an external secret rotates).",
+				MarkdownDescription: "Optional map of arbitrary strings that, when changed, force a re-deploy of the Hive (for example `{ db_pass = tostring(kiri_hive_secret.db_pass.version) }` to roll containers when an external secret rotates).",
 			},
 			"wait_for_steady": schema.BoolAttribute{
 				Optional:            true,
 				Computed:            true,
 				Default:             booldefault.StaticBool(false),
-				MarkdownDescription: "When `true`, wait after deploy/scale until the Hive reaches `status = \"steady\"` (failing early on `failed`, `rolled-back`, or `paused`). Defaults to `false`.",
+				MarkdownDescription: "When `true`, wait after deploy or scale until the Hive reaches `status = \"steady\"` and scaled services converge to their target ready task counts (failing early on `failed`, `rolled-back`, or `paused` during deploys). Defaults to `false`.",
 			},
 			"wait_timeout": schema.StringAttribute{
 				Optional:            true,
@@ -240,6 +252,20 @@ func int64PtrValue(p *int64) types.Int64 {
 		return types.Int64Null()
 	}
 	return types.Int64Value(*p)
+}
+
+func validateServiceReplicas(overrides map[string]int64) error {
+	services := make([]string, 0, len(overrides))
+	for svc := range overrides {
+		services = append(services, svc)
+	}
+	sort.Strings(services)
+	for _, svc := range services {
+		if overrides[svc] < 0 {
+			return fmt.Errorf("service_replicas[%q] must be >= 0, got %d", svc, overrides[svc])
+		}
+	}
+	return nil
 }
 
 func buildHiveTaskAndRouteModels(ctx context.Context, detail *fleetclient.HiveDetailResponse, diags *diag.Diagnostics) (int64, []string, []hiveTaskSummaryModel, []hiveRouteSummaryModel) {
@@ -336,9 +362,6 @@ func applyHiveScaleOverrides(ctx context.Context, client *fleetclient.Client, hi
 	sort.Strings(services)
 	for _, svc := range services {
 		replicas := overrides[svc]
-		if replicas < 0 {
-			return fmt.Errorf("service_replicas[%q] must be >= 0, got %d", svc, replicas)
-		}
 		if _, err := client.ScaleHive(ctx, hiveName, fleetclient.HiveScaleRequest{
 			Service:  svc,
 			Replicas: replicas,
@@ -349,17 +372,55 @@ func applyHiveScaleOverrides(ctx context.Context, client *fleetclient.Client, hi
 	return nil
 }
 
-func waitForHiveSteady(ctx context.Context, client *fleetclient.Client, name string, timeout time.Duration) (*fleetclient.HiveDetailResponse, error) {
+func scaledReplicasConverged(detail *fleetclient.HiveDetailResponse, expectedReplicas map[string]int64) bool {
+	if len(expectedReplicas) == 0 {
+		return true
+	}
+	targetRev := detail.Hive.ActiveRevision
+	if detail.Hive.RollingRevision != nil {
+		targetRev = *detail.Hive.RollingRevision
+	}
+	readyBySvc := make(map[string]int64, len(expectedReplicas))
+	for _, t := range detail.Tasks {
+		if t.Revision != targetRev {
+			continue
+		}
+		if t.State == "running" && !t.StopRequested && !t.StopPendingDrain && t.Health != "unhealthy" {
+			readyBySvc[t.Service]++
+		}
+	}
+	for svc, want := range expectedReplicas {
+		if readyBySvc[svc] != want {
+			return false
+		}
+	}
+	return true
+}
+
+func waitForHiveSteady(ctx context.Context, client *fleetclient.Client, name string, timeout time.Duration, expectedReplicas map[string]int64, scaleOnly bool) (*fleetclient.HiveDetailResponse, error) {
 	var latest *fleetclient.HiveDetailResponse
+	var lastTransient error
 	err := waitUntil(ctx, timeout, 2*time.Second, func(ctx context.Context) (bool, error) {
 		detail, err := client.GetHive(ctx, name)
 		if err != nil {
+			if fleetclient.IsTransient(err) {
+				lastTransient = err
+				return false, nil
+			}
 			return false, err
 		}
+		lastTransient = nil
 		latest = detail
+		if scaleOnly {
+			// Scale updates do not transition rollout status; wait for ready tasks to match target counts.
+			if detail.Hive.Status == "rolling-out" {
+				return false, nil
+			}
+			return scaledReplicasConverged(detail, expectedReplicas), nil
+		}
 		switch detail.Hive.Status {
 		case "steady":
-			return true, nil
+			return scaledReplicasConverged(detail, expectedReplicas), nil
 		case "failed", "rolled-back", "paused":
 			reason := detail.Hive.Status
 			if len(detail.Events) > 0 {
@@ -373,6 +434,9 @@ func waitForHiveSteady(ctx context.Context, client *fleetclient.Client, name str
 			return false, nil
 		}
 	})
+	if err != nil && lastTransient != nil {
+		return latest, fmt.Errorf("%w (last poll error: %v)", err, lastTransient)
+	}
 	return latest, err
 }
 
@@ -396,8 +460,32 @@ func (r *hiveResource) Create(ctx context.Context, req resource.CreateRequest, r
 		return
 	}
 
+	// Validate inputs BEFORE calling any mutating endpoint.
+	if err := validateServiceReplicas(replicas); err != nil {
+		resp.Diagnostics.AddError("Invalid service_replicas", err.Error())
+		return
+	}
+	timeout, err := parseDurationOrDefault(plan.WaitTimeout, 5*time.Minute)
+	if err != nil {
+		resp.Diagnostics.AddError("Invalid wait_timeout", err.Error())
+		return
+	}
+
 	name := plan.Name.ValueString()
-	_, err = client.DeployHive(ctx, fleetclient.HiveDeployRequest{
+
+	// Guard against silently overwriting an existing unmanaged Hive.
+	if _, err := client.GetHive(ctx, name); err == nil {
+		resp.Diagnostics.AddError(
+			"Kiri Hive already exists",
+			fmt.Sprintf("hive %q already exists in kiri-fleetd; import it with `terraform import kiri_hive.<name> %s` instead of overwriting it", name, name),
+		)
+		return
+	} else if !fleetclient.IsNotFound(err) {
+		resp.Diagnostics.AddError("Failed to check existing Kiri Hive", err.Error())
+		return
+	}
+
+	deployResp, err := client.DeployHive(ctx, fleetclient.HiveDeployRequest{
 		ComposeYAML: plan.ComposeYAML.ValueString(),
 		HiveName:    name,
 		Env:         env,
@@ -408,19 +496,39 @@ func (r *hiveResource) Create(ctx context.Context, req resource.CreateRequest, r
 		return
 	}
 
+	if deployResp.Hive.Name != "" && deployResp.Hive.Name != name {
+		// Persist the actual created name so Terraform can clean it up or track it instead of orphaning it.
+		name = deployResp.Hive.Name
+	}
+
+	// Persist initial resource identity and state immediately after DeployHive succeeds so any
+	// downstream scale/wait/read failure still leaves the created Hive tracked in Terraform state.
+	initialDetail := &fleetclient.HiveDetailResponse{
+		Hive:  deployResp.Hive,
+		Tasks: deployResp.Tasks,
+	}
+	fillHiveModelFromDetail(ctx, &plan, initialDetail, &resp.Diagnostics)
+	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
 	if err := applyHiveScaleOverrides(ctx, client, name, replicas); err != nil {
+		if latest, getErr := client.GetHive(ctx, name); getErr == nil {
+			fillHiveModelFromDetail(ctx, &plan, latest, &resp.Diagnostics)
+			resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
+		}
 		resp.Diagnostics.AddError("Failed to apply service_replicas overrides", err.Error())
 		return
 	}
 
 	var detail *fleetclient.HiveDetailResponse
 	if plan.WaitForSteady.ValueBool() {
-		timeout, err := parseDurationOrDefault(plan.WaitTimeout, 5*time.Minute)
-		if err != nil {
-			resp.Diagnostics.AddError("Invalid wait_timeout", err.Error())
-			return
+		detail, err = waitForHiveSteady(ctx, client, name, timeout, replicas, false)
+		if detail != nil {
+			fillHiveModelFromDetail(ctx, &plan, detail, &resp.Diagnostics)
+			resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 		}
-		detail, err = waitForHiveSteady(ctx, client, name, timeout)
 		if err != nil {
 			resp.Diagnostics.AddError("Kiri Hive rollout did not become steady", err.Error())
 			return
@@ -460,17 +568,22 @@ func (r *hiveResource) Read(ctx context.Context, req resource.ReadRequest, resp 
 		return
 	}
 
-	// Reflect out-of-band scale overrides for services explicitly tracked in service_replicas.
+	// Detect out-of-band deployments or rollbacks when Terraform manages compose_yaml.
+	prevLatest := state.LatestRevision.ValueInt64()
+	if !state.ComposeYAML.IsNull() && !state.ComposeYAML.IsUnknown() && prevLatest > 0 {
+		if detail.Hive.LatestRevision() != prevLatest || detail.Hive.Status == "rolled-back" {
+			state.ComposeYAML = types.StringValue("")
+		}
+	}
+
+	// Reflect effective replica drift (including removed overrides and rolling/active specs)
+	// for services explicitly tracked in service_replicas.
 	if !state.ServiceReplicas.IsNull() && !state.ServiceReplicas.IsUnknown() {
 		tracked := mapToInt64Map(ctx, state.ServiceReplicas, &resp.Diagnostics)
 		if !resp.Diagnostics.HasError() {
 			changed := false
-			activeOverrides := detail.Hive.ServiceReplicaOverrides
-			if detail.Hive.RollingRevision != nil && len(detail.Hive.RollingReplicaOverrides) > 0 {
-				activeOverrides = detail.Hive.RollingReplicaOverrides
-			}
 			for svc, prev := range tracked {
-				if cur, ok := activeOverrides[svc]; ok && cur != prev {
+				if cur, ok := detail.EffectiveReplicas(svc); ok && cur != prev {
 					tracked[svc] = cur
 					changed = true
 				}
@@ -509,6 +622,17 @@ func (r *hiveResource) Update(ctx context.Context, req resource.UpdateRequest, r
 		return
 	}
 
+	// Validate inputs BEFORE mutating.
+	if err := validateServiceReplicas(newReplicas); err != nil {
+		resp.Diagnostics.AddError("Invalid service_replicas", err.Error())
+		return
+	}
+	timeout, err := parseDurationOrDefault(plan.WaitTimeout, 5*time.Minute)
+	if err != nil {
+		resp.Diagnostics.AddError("Invalid wait_timeout", err.Error())
+		return
+	}
+
 	// Determine whether a full re-deploy is needed or an in-place /scale suffices.
 	needsDeploy := !plan.ComposeYAML.Equal(state.ComposeYAML) ||
 		!plan.Env.Equal(state.Env) ||
@@ -526,13 +650,19 @@ func (r *hiveResource) Update(ctx context.Context, req resource.UpdateRequest, r
 	}
 
 	name := plan.Name.ValueString()
+	scaleOnly := false
+	var waitReplicas map[string]int64
 	if needsDeploy {
-		if _, err := client.DeployHive(ctx, fleetclient.HiveDeployRequest{
+		deployReq := fleetclient.HiveDeployRequest{
 			ComposeYAML: plan.ComposeYAML.ValueString(),
 			HiveName:    name,
 			Env:         env,
 			Profiles:    profiles,
-		}); err != nil {
+		}
+		if latestRev := state.LatestRevision.ValueInt64(); latestRev > 0 {
+			deployReq.ExpectedRevision = &latestRev
+		}
+		if _, err := client.DeployHive(ctx, deployReq); err != nil {
 			resp.Diagnostics.AddError("Failed to update Kiri Hive", err.Error())
 			return
 		}
@@ -540,6 +670,7 @@ func (r *hiveResource) Update(ctx context.Context, req resource.UpdateRequest, r
 			resp.Diagnostics.AddError("Failed to apply service_replicas overrides", err.Error())
 			return
 		}
+		waitReplicas = newReplicas
 	} else {
 		changed := make(map[string]int64)
 		for svc, want := range newReplicas {
@@ -547,20 +678,23 @@ func (r *hiveResource) Update(ctx context.Context, req resource.UpdateRequest, r
 				changed[svc] = want
 			}
 		}
-		if err := applyHiveScaleOverrides(ctx, client, name, changed); err != nil {
-			resp.Diagnostics.AddError("Failed to scale Kiri Hive service", err.Error())
-			return
+		if len(changed) > 0 {
+			scaleOnly = true
+			waitReplicas = changed
+			if err := applyHiveScaleOverrides(ctx, client, name, changed); err != nil {
+				resp.Diagnostics.AddError("Failed to scale Kiri Hive service", err.Error())
+				return
+			}
 		}
 	}
 
 	var detail *fleetclient.HiveDetailResponse
-	if plan.WaitForSteady.ValueBool() {
-		timeout, err := parseDurationOrDefault(plan.WaitTimeout, 5*time.Minute)
-		if err != nil {
-			resp.Diagnostics.AddError("Invalid wait_timeout", err.Error())
-			return
+	if plan.WaitForSteady.ValueBool() && (needsDeploy || scaleOnly) {
+		detail, err = waitForHiveSteady(ctx, client, name, timeout, waitReplicas, scaleOnly)
+		if detail != nil {
+			fillHiveModelFromDetail(ctx, &plan, detail, &resp.Diagnostics)
+			resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 		}
-		detail, err = waitForHiveSteady(ctx, client, name, timeout)
 		if err != nil {
 			resp.Diagnostics.AddError("Kiri Hive rollout did not become steady", err.Error())
 			return

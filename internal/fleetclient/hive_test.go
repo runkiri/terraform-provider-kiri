@@ -25,6 +25,46 @@ func TestHiveRecordLatestRevision(t *testing.T) {
 	}
 }
 
+func TestHiveDetailEffectiveReplicas(t *testing.T) {
+	det := HiveDetailResponse{
+		Hive: HiveRecord{
+			Name:                    "demo",
+			ActiveRevision:          1,
+			ServiceReplicaOverrides: map[string]int64{"api": 5},
+		},
+		ActiveSpec: json.RawMessage(`{"services":{"api":{"replicas":2},"worker":{"replicas":3}}}`),
+	}
+	if got, ok := det.EffectiveReplicas("api"); !ok || got != 5 {
+		t.Fatalf("EffectiveReplicas(api) = %d, %v; want 5, true", got, ok)
+	}
+	if got, ok := det.EffectiveReplicas("worker"); !ok || got != 3 {
+		t.Fatalf("EffectiveReplicas(worker) = %d, %v; want 3, true", got, ok)
+	}
+
+	rolling := int64(2)
+	det.Hive.RollingRevision = &rolling
+	det.RollingSpec = json.RawMessage(`{"services":{"api":{"replicas":4}}}`)
+	// During rollout with no rolling override, must read rolling spec (4), NOT fall back to active override (5).
+	if got, ok := det.EffectiveReplicas("api"); !ok || got != 4 {
+		t.Fatalf("EffectiveReplicas(api rolling) = %d, %v; want 4, true", got, ok)
+	}
+	det.Hive.RollingReplicaOverrides = map[string]int64{"api": 6}
+	if got, ok := det.EffectiveReplicas("api"); !ok || got != 6 {
+		t.Fatalf("EffectiveReplicas(api rolling override) = %d, %v; want 6, true", got, ok)
+	}
+}
+
+func TestHiveSecretCandidateJSON(t *testing.T) {
+	raw := `{"service":"pg","env_key":"POSTGRES_PASSWORD","suggested_secret":"postgres_password"}`
+	var sc HiveSecretCandidate
+	if err := json.Unmarshal([]byte(raw), &sc); err != nil {
+		t.Fatal(err)
+	}
+	if sc.Service != "pg" || sc.EnvKey != "POSTGRES_PASSWORD" || sc.SuggestedSecret != "postgres_password" {
+		t.Fatalf("unexpected SecretCandidate: %+v", sc)
+	}
+}
+
 func TestHiveClientRoundTrip(t *testing.T) {
 	var lastMethod, lastPath, lastQuery string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

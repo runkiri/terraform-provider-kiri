@@ -129,12 +129,12 @@ func (d *nodeUserdataDataSource) Schema(_ context.Context, _ datasource.SchemaRe
 			"join_command": schema.StringAttribute{
 				Computed:            true,
 				Sensitive:           true,
-				MarkdownDescription: "In-place Linux host join command (`install.sh join`) when `fleet_url`, `ca_fingerprint`, and `join_token` are set.",
+				MarkdownDescription: "In-place Linux host join command (`install.sh join`) when `fleet_url`, `ca_fingerprint`, and `join_token` are set. Uses `hostname`, `mesh_port`, `labels`, and `version` (`endpoint`, `lan_iface`, and `lan_ip` apply only to immutable Kiri OS `user_data`).",
 			},
 			"cloud_init_join": schema.StringAttribute{
 				Computed:            true,
 				Sensitive:           true,
-				MarkdownDescription: "Ready-to-pass `#cloud-config` YAML for stock Ubuntu/Debian cloud VMs to join Kiri Fleet and Kiri Hive in place.",
+				MarkdownDescription: "Ready-to-pass `#cloud-config` YAML for stock Ubuntu/Debian cloud VMs to join Kiri Fleet and Kiri Hive in place. Uses `hostname`, `mesh_port`, `labels`, and `version`.",
 			},
 			"cloud_raw_gz_url": schema.StringAttribute{
 				Computed:            true,
@@ -154,7 +154,7 @@ func (d *nodeUserdataDataSource) Schema(_ context.Context, _ datasource.SchemaRe
 			},
 			"vhd_url": schema.StringAttribute{
 				Computed:            true,
-				MarkdownDescription: "Kiri Linux Azure Gen2 `.vhd.gz` download URL (when published for the release).",
+				MarkdownDescription: "Kiri Linux Azure Gen2 `.vhd.gz` download URL (only published for releases that include an `-azure.vhd.gz` asset; not published in `v0.4.0-alpha.3`).",
 			},
 			"checksums_url": schema.StringAttribute{
 				Computed:            true,

@@ -93,9 +93,9 @@ type HiveDiagnostic struct {
 }
 
 type HiveSecretCandidate struct {
-	Service string `json:"service"`
-	Key     string `json:"key"`
-	Reason  string `json:"reason"`
+	Service         string `json:"service"`
+	EnvKey          string `json:"env_key"`
+	SuggestedSecret string `json:"suggested_secret"`
 }
 
 type HiveDeployResponse struct {
@@ -194,6 +194,59 @@ type HiveDetailResponse struct {
 	Tasks       []HiveTaskRecord        `json:"tasks"`
 	Events      []HiveDeploymentEvent   `json:"events"`
 	Routes      HivePublishedRouteTable `json:"routes"`
+}
+
+// EffectiveReplicas mirrors Rust HiveRecord::effective_replicas for the active or rolling revision.
+func (d HiveDetailResponse) EffectiveReplicas(service string) (int64, bool) {
+	if d.Hive.RollingRevision != nil {
+		if n, ok := d.Hive.RollingReplicaOverrides[service]; ok {
+			return n, true
+		}
+		if n, ok := specServiceReplicas(d.RollingSpec, service); ok {
+			return n, true
+		}
+		if raw, ok := d.Hive.Revisions[strconv.FormatInt(*d.Hive.RollingRevision, 10)]; ok {
+			if n, ok := specServiceReplicas(raw, service); ok {
+				return n, true
+			}
+		}
+		return 0, false
+	}
+
+	if n, ok := d.Hive.ServiceReplicaOverrides[service]; ok {
+		return n, true
+	}
+	if n, ok := specServiceReplicas(d.ActiveSpec, service); ok {
+		return n, true
+	}
+	if raw, ok := d.Hive.Revisions[strconv.FormatInt(d.Hive.ActiveRevision, 10)]; ok {
+		if n, ok := specServiceReplicas(raw, service); ok {
+			return n, true
+		}
+	}
+	return 0, false
+}
+
+func specServiceReplicas(raw json.RawMessage, service string) (int64, bool) {
+	if len(raw) == 0 {
+		return 0, false
+	}
+	var spec struct {
+		Services map[string]struct {
+			Replicas *int64 `json:"replicas"`
+		} `json:"services"`
+	}
+	if err := json.Unmarshal(raw, &spec); err != nil {
+		return 0, false
+	}
+	svc, ok := spec.Services[service]
+	if !ok {
+		return 0, false
+	}
+	if svc.Replicas == nil {
+		return 1, true
+	}
+	return *svc.Replicas, true
 }
 
 type HiveScaleRequest struct {
