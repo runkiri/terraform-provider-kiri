@@ -210,6 +210,15 @@ func (r *fleetTokenResource) Configure(_ context.Context, req resource.Configure
 	r.pd = providerDataFrom(req.ProviderData, &resp.Diagnostics)
 }
 
+func shouldPreserveJoinOutputs(state, plan fleetTokenModel) bool {
+	return plan.InstallVersion.IsNull() && state.InstallVersion.IsNull() &&
+		plan.Hostname.Equal(state.Hostname) &&
+		plan.MeshPort.Equal(state.MeshPort) &&
+		plan.Labels.Equal(state.Labels) &&
+		!state.JoinCommand.IsNull() && !state.JoinCommand.IsUnknown() && state.JoinCommand.ValueString() != "" &&
+		!state.CloudInitJoin.IsNull() && !state.CloudInitJoin.IsUnknown() && state.CloudInitJoin.ValueString() != ""
+}
+
 func (r *fleetTokenResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	// Only preserve/compute rendered outputs on in-place plans for existing tokens.
 	if req.State.Raw.IsNull() || req.Plan.Raw.IsNull() {
@@ -270,13 +279,7 @@ func (r *fleetTokenResource) ModifyPlan(ctx context.Context, req resource.Modify
 	if !plan.InstallVersion.IsUnknown() {
 		// When install_version is unpinned (null) and no join inputs changed, preserve stored
 		// join_command/cloud_init_join so future DefaultReleaseVersion bumps never replace joined VMs.
-		joinInputsUnchanged := plan.InstallVersion.IsNull() && state.InstallVersion.IsNull() &&
-			plan.Hostname.Equal(state.Hostname) &&
-			plan.MeshPort.Equal(state.MeshPort) &&
-			plan.Labels.Equal(state.Labels)
-		if joinInputsUnchanged &&
-			!state.JoinCommand.IsNull() && !state.JoinCommand.IsUnknown() && state.JoinCommand.ValueString() != "" &&
-			!state.CloudInitJoin.IsNull() && !state.CloudInitJoin.IsUnknown() && state.CloudInitJoin.ValueString() != "" {
+		if shouldPreserveJoinOutputs(state, plan) {
 			plan.JoinCommand = state.JoinCommand
 			plan.CloudInitJoin = state.CloudInitJoin
 		} else {
@@ -437,7 +440,12 @@ func (r *fleetTokenResource) Update(ctx context.Context, req resource.UpdateRequ
 		return
 	}
 	plan.Labels = state.Labels
+	preserveJoin := shouldPreserveJoinOutputs(state, plan)
 	renderTokenUserData(ctx, &plan, labels)
+	if preserveJoin {
+		plan.JoinCommand = state.JoinCommand
+		plan.CloudInitJoin = state.CloudInitJoin
+	}
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }

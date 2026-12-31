@@ -716,7 +716,7 @@ provider "kiri" {
 }
 `, srv.URL, st.token, st.caFP)
 
-	var initialUserData string
+	var initialUserData, initialJoinCmd string
 	resource.UnitTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testProtoV6Factories(),
 		Steps: []resource.TestStep{
@@ -736,6 +736,38 @@ resource "kiri_fleet_token" "minimal" {
 						initialUserData = v
 						return nil
 					}),
+					resource.TestCheckResourceAttrWith("kiri_fleet_token.minimal", "join_command", func(v string) error {
+						initialJoinCmd = v
+						return nil
+					}),
+				),
+			},
+			{
+				// Endpoint-only update preserves stored join_command/cloud_init_join identically
+				// between ModifyPlan and Update while updating user_data.
+				Config: providerCfg + `
+resource "kiri_fleet_token" "minimal" {
+  label    = "minimal"
+  endpoint = "203.0.113.10:51820"
+}
+`,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction("kiri_fleet_token.minimal", plancheck.ResourceActionUpdate),
+					},
+				},
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("kiri_fleet_token.minimal", "endpoint", "203.0.113.10:51820"),
+					resource.TestCheckResourceAttrWith("kiri_fleet_token.minimal", "user_data", func(v string) error {
+						initialUserData = v
+						return nil
+					}),
+					resource.TestCheckResourceAttrWith("kiri_fleet_token.minimal", "join_command", func(v string) error {
+						if v != initialJoinCmd {
+							return fmt.Errorf("join_command changed on endpoint-only update: got %q want %q", v, initialJoinCmd)
+						}
+						return nil
+					}),
 				),
 			},
 			{
@@ -744,6 +776,7 @@ resource "kiri_fleet_token" "minimal" {
 				Config: providerCfg + `
 resource "kiri_fleet_token" "minimal" {
   label           = "minimal"
+  endpoint        = "203.0.113.10:51820"
   install_version = "v0.4.0-alpha.4"
 }
 `,
