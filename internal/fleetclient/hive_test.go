@@ -52,6 +52,23 @@ func TestHiveDetailEffectiveReplicas(t *testing.T) {
 	if got, ok := det.EffectiveReplicas("api"); !ok || got != 6 {
 		t.Fatalf("EffectiveReplicas(api rolling override) = %d, %v; want 6, true", got, ok)
 	}
+
+	// When a rollout is paused and an active revision exists, target active_revision (5), not rolling (6).
+	det.Hive.Status = "paused"
+	if rev, useRolling := det.TargetRevisionForScale(); rev != 1 || useRolling {
+		t.Fatalf("TargetRevisionForScale(paused) = %d, %v; want 1, false", rev, useRolling)
+	}
+	if got, ok := det.EffectiveReplicas("api"); !ok || got != 5 {
+		t.Fatalf("EffectiveReplicas(api paused) = %d, %v; want 5, true", got, ok)
+	}
+
+	det.ActiveSpec = json.RawMessage(`{"services":{"api":{"replicas":2,"healthcheck":{"probe":{"kind":"http","path":"/","port":80}}},"worker":{"replicas":3}}}`)
+	if !det.ServiceHasHealthcheck("api") {
+		t.Fatalf("expected api to have healthcheck")
+	}
+	if det.ServiceHasHealthcheck("worker") {
+		t.Fatalf("expected worker to have no healthcheck")
+	}
 }
 
 func TestHiveSecretCandidateJSON(t *testing.T) {

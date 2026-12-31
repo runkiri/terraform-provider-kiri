@@ -33,6 +33,9 @@ var (
 	hiveNameRe = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 )
 
+// maxHiveReplicas mirrors kiri_hive_proto::MAX_REPLICAS.
+const maxHiveReplicas int64 = 1024
+
 type hiveResource struct {
 	pd *ProviderData
 }
@@ -261,8 +264,8 @@ func validateServiceReplicas(overrides map[string]int64) error {
 	}
 	sort.Strings(services)
 	for _, svc := range services {
-		if overrides[svc] < 0 {
-			return fmt.Errorf("service_replicas[%q] must be >= 0, got %d", svc, overrides[svc])
+		if overrides[svc] < 0 || overrides[svc] > maxHiveReplicas {
+			return fmt.Errorf("service_replicas[%q] must be between 0 and %d, got %d", svc, maxHiveReplicas, overrides[svc])
 		}
 	}
 	return nil
@@ -376,18 +379,24 @@ func scaledReplicasConverged(detail *fleetclient.HiveDetailResponse, expectedRep
 	if len(expectedReplicas) == 0 {
 		return true
 	}
-	targetRev := detail.Hive.ActiveRevision
-	if detail.Hive.RollingRevision != nil {
-		targetRev = *detail.Hive.RollingRevision
-	}
+	targetRev, _ := detail.TargetRevisionForScale()
 	readyBySvc := make(map[string]int64, len(expectedReplicas))
 	for _, t := range detail.Tasks {
 		if t.Revision != targetRev {
 			continue
 		}
-		if t.State == "running" && !t.StopRequested && !t.StopPendingDrain && t.Health != "unhealthy" {
-			readyBySvc[t.Service]++
+		if t.State != "running" || t.StopRequested || t.StopPendingDrain {
+			continue
 		}
+		hasHC := detail.ServiceHasHealthcheck(t.Service)
+		if hasHC {
+			if t.Health != "healthy" {
+				continue
+			}
+		} else if t.Health == "unhealthy" {
+			continue
+		}
+		readyBySvc[t.Service]++
 	}
 	for svc, want := range expectedReplicas {
 		if readyBySvc[svc] != want {
@@ -568,10 +577,13 @@ func (r *hiveResource) Read(ctx context.Context, req resource.ReadRequest, resp 
 		return
 	}
 
-	// Detect out-of-band deployments or rollbacks when Terraform manages compose_yaml.
+	// Detect out-of-band deployments, rollbacks, or paused/failed rollouts when Terraform manages compose_yaml.
 	prevLatest := state.LatestRevision.ValueInt64()
 	if !state.ComposeYAML.IsNull() && !state.ComposeYAML.IsUnknown() && prevLatest > 0 {
-		if detail.Hive.LatestRevision() != prevLatest || detail.Hive.Status == "rolled-back" {
+		if detail.Hive.LatestRevision() != prevLatest ||
+			detail.Hive.Status == "rolled-back" ||
+			detail.Hive.Status == "paused" ||
+			detail.Hive.Status == "failed" {
 			state.ComposeYAML = types.StringValue("")
 		}
 	}

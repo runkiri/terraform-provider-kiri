@@ -236,8 +236,7 @@ func (r *fleetTokenResource) ModifyPlan(ctx context.Context, req resource.Modify
 	plan.Revoked = state.Revoked
 
 	if plan.Hostname.IsUnknown() || plan.Endpoint.IsUnknown() || plan.MeshPort.IsUnknown() ||
-		plan.LanIface.IsUnknown() || plan.LanIP.IsUnknown() || plan.InstallVersion.IsUnknown() ||
-		plan.Labels.IsUnknown() {
+		plan.LanIface.IsUnknown() || plan.LanIP.IsUnknown() || plan.Labels.IsUnknown() {
 		return
 	}
 
@@ -249,7 +248,42 @@ func (r *fleetTokenResource) ModifyPlan(ctx context.Context, req resource.Modify
 	plan.Token = state.Token
 	plan.ControllerURL = state.ControllerURL
 	plan.CAFingerprint = state.CAFingerprint
-	renderTokenUserData(ctx, &plan, labels)
+
+	// Always compute immutable Kiri OS user_data outputs independently of install_version so an
+	// unknown install_version never marks user_data unknown or plans VM replacements.
+	rendered := userdata.Render(userdata.Params{
+		Version:       plan.InstallVersion.ValueString(),
+		FleetURL:      plan.ControllerURL.ValueString(),
+		CAFingerprint: plan.CAFingerprint.ValueString(),
+		JoinToken:     plan.Token.ValueString(),
+		Hostname:      plan.Hostname.ValueString(),
+		Endpoint:      plan.Endpoint.ValueString(),
+		MeshPort:      plan.MeshPort.ValueInt64(),
+		LanIface:      plan.LanIface.ValueString(),
+		LanIP:         plan.LanIP.ValueString(),
+		Labels:        labels,
+	})
+	plan.UserData = types.StringValue(rendered.KV)
+	plan.UserDataTOML = types.StringValue(rendered.TOML)
+	plan.UserDataB64 = types.StringValue(rendered.Base64)
+
+	if !plan.InstallVersion.IsUnknown() {
+		// When install_version is unpinned (null) and no join inputs changed, preserve stored
+		// join_command/cloud_init_join so future DefaultReleaseVersion bumps never replace joined VMs.
+		joinInputsUnchanged := plan.InstallVersion.IsNull() && state.InstallVersion.IsNull() &&
+			plan.Hostname.Equal(state.Hostname) &&
+			plan.MeshPort.Equal(state.MeshPort) &&
+			plan.Labels.Equal(state.Labels)
+		if joinInputsUnchanged &&
+			!state.JoinCommand.IsNull() && !state.JoinCommand.IsUnknown() && state.JoinCommand.ValueString() != "" &&
+			!state.CloudInitJoin.IsNull() && !state.CloudInitJoin.IsUnknown() && state.CloudInitJoin.ValueString() != "" {
+			plan.JoinCommand = state.JoinCommand
+			plan.CloudInitJoin = state.CloudInitJoin
+		} else {
+			plan.JoinCommand = types.StringValue(rendered.JoinCommand)
+			plan.CloudInitJoin = types.StringValue(rendered.CloudInitJoin)
+		}
+	}
 
 	resp.Diagnostics.Append(resp.Plan.Set(ctx, &plan)...)
 }
@@ -361,7 +395,20 @@ func (r *fleetTokenResource) Read(ctx context.Context, req resource.ReadRequest,
 	state.UsedCount = types.Int64Value(found.UsedCount)
 	state.Revoked = types.BoolValue(found.Revoked)
 	state.ExpiresEpoch = types.Int64Value(found.ExpiresEpochSecs)
+
+	prevJoinCmd := state.JoinCommand
+	prevCloudInit := state.CloudInitJoin
 	renderTokenUserData(ctx, &state, found.Labels)
+	// Preserve existing join_command / cloud_init_join when install_version is unpinned so
+	// future provider DefaultReleaseVersion bumps do not force replacement of existing joined VMs.
+	if state.InstallVersion.IsNull() {
+		if !prevJoinCmd.IsNull() && !prevJoinCmd.IsUnknown() && prevJoinCmd.ValueString() != "" {
+			state.JoinCommand = prevJoinCmd
+		}
+		if !prevCloudInit.IsNull() && !prevCloudInit.IsUnknown() && prevCloudInit.ValueString() != "" {
+			state.CloudInitJoin = prevCloudInit
+		}
+	}
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }

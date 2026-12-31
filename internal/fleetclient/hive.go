@@ -196,16 +196,26 @@ type HiveDetailResponse struct {
 	Routes      HivePublishedRouteTable `json:"routes"`
 }
 
+// TargetRevisionForScale returns the revision targeted by /scale and effective replica checks:
+// when a rollout is paused and an active revision exists, kiri-fleetd targets active_revision.
+func (d HiveDetailResponse) TargetRevisionForScale() (int64, bool) {
+	if d.Hive.RollingRevision != nil && !(d.Hive.Status == "paused" && d.Hive.ActiveRevision > 0) {
+		return *d.Hive.RollingRevision, true
+	}
+	return d.Hive.ActiveRevision, false
+}
+
 // EffectiveReplicas mirrors Rust HiveRecord::effective_replicas for the active or rolling revision.
 func (d HiveDetailResponse) EffectiveReplicas(service string) (int64, bool) {
-	if d.Hive.RollingRevision != nil {
+	rev, useRolling := d.TargetRevisionForScale()
+	if useRolling {
 		if n, ok := d.Hive.RollingReplicaOverrides[service]; ok {
 			return n, true
 		}
 		if n, ok := specServiceReplicas(d.RollingSpec, service); ok {
 			return n, true
 		}
-		if raw, ok := d.Hive.Revisions[strconv.FormatInt(*d.Hive.RollingRevision, 10)]; ok {
+		if raw, ok := d.Hive.Revisions[strconv.FormatInt(rev, 10)]; ok {
 			if n, ok := specServiceReplicas(raw, service); ok {
 				return n, true
 			}
@@ -219,12 +229,52 @@ func (d HiveDetailResponse) EffectiveReplicas(service string) (int64, bool) {
 	if n, ok := specServiceReplicas(d.ActiveSpec, service); ok {
 		return n, true
 	}
-	if raw, ok := d.Hive.Revisions[strconv.FormatInt(d.Hive.ActiveRevision, 10)]; ok {
+	if raw, ok := d.Hive.Revisions[strconv.FormatInt(rev, 10)]; ok {
 		if n, ok := specServiceReplicas(raw, service); ok {
 			return n, true
 		}
 	}
 	return 0, false
+}
+
+// ServiceHasHealthcheck reports whether the service declares a healthcheck in the target revision spec.
+func (d HiveDetailResponse) ServiceHasHealthcheck(service string) bool {
+	rev, useRolling := d.TargetRevisionForScale()
+	if useRolling {
+		if has, ok := specServiceHasHealthcheck(d.RollingSpec, service); ok {
+			return has
+		}
+	} else {
+		if has, ok := specServiceHasHealthcheck(d.ActiveSpec, service); ok {
+			return has
+		}
+	}
+	if raw, ok := d.Hive.Revisions[strconv.FormatInt(rev, 10)]; ok {
+		if has, ok := specServiceHasHealthcheck(raw, service); ok {
+			return has
+		}
+	}
+	return false
+}
+
+func specServiceHasHealthcheck(raw json.RawMessage, service string) (bool, bool) {
+	if len(raw) == 0 {
+		return false, false
+	}
+	var spec struct {
+		Services map[string]struct {
+			Healthcheck json.RawMessage `json:"healthcheck"`
+		} `json:"services"`
+	}
+	if err := json.Unmarshal(raw, &spec); err != nil {
+		return false, false
+	}
+	svc, ok := spec.Services[service]
+	if !ok {
+		return false, false
+	}
+	trimmed := string(svc.Healthcheck)
+	return len(trimmed) > 0 && trimmed != "null", true
 }
 
 func specServiceReplicas(raw json.RawMessage, service string) (int64, bool) {

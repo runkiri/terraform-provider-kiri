@@ -99,19 +99,21 @@ resource "hcloud_firewall" "hive" {
 # Path A (zero disk wipe): join stock Ubuntu 24.04 nodes in place via cloud_init_join.
 # For Path B (immutable Kiri OS), pass `image = var.kiri_snapshot_id` and `user_data = kiri_fleet_token.*.user_data`.
 resource "kiri_fleet_token" "db" {
-  label        = "hetzner-hive-db"
-  labels       = { provider = "hetzner", region = "eu", role = "db" }
-  auto_approve = true
-  max_uses     = 1
-  ttl_secs     = 3600
+  label           = "hetzner-hive-db"
+  labels          = { provider = "hetzner", region = "eu", role = "db" }
+  install_version = "v0.4.0-alpha.3"
+  auto_approve    = true
+  max_uses        = 1
+  ttl_secs        = 3600
 }
 
 resource "kiri_fleet_token" "app" {
-  label        = "hetzner-hive-app"
-  labels       = { provider = "hetzner", region = "eu", role = "app" }
-  auto_approve = true
-  max_uses     = 2
-  ttl_secs     = 3600
+  label           = "hetzner-hive-app"
+  labels          = { provider = "hetzner", region = "eu", role = "app" }
+  install_version = "v0.4.0-alpha.3"
+  auto_approve    = true
+  max_uses        = 2
+  ttl_secs        = 3600
 }
 
 resource "hcloud_server" "db" {

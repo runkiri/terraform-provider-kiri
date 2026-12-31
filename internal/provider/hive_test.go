@@ -672,6 +672,17 @@ resource "kiri_hive_secret" "existing" {
 				ExpectError: regexp.MustCompile(`already exists in kiri-fleetd`),
 			},
 			{
+				// Replicas above MAX_REPLICAS (1024) rejected BEFORE DeployHive is called.
+				Config: providerCfg + `
+resource "kiri_hive" "toomany" {
+  name             = "too-many-replicas"
+  compose_yaml     = "services:\n  api:\n    image: nginx:1.27\n"
+  service_replicas = { api = 1025 }
+}
+`,
+				ExpectError: regexp.MustCompile(`must be between 0 and 1024`),
+			},
+			{
 				// Deploy succeeds then wait_for_steady fails -> state MUST be persisted so destroy cleans it up!
 				Config: providerCfg + `
 resource "kiri_hive" "flaky" {
