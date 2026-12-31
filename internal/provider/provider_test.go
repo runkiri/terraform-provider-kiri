@@ -28,9 +28,9 @@ import (
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 
-	"github.com/runkiri/terraform-provider-kiri/internal/fleetclient"
-	"github.com/runkiri/terraform-provider-kiri/internal/nodeclient"
-	"github.com/runkiri/terraform-provider-kiri/internal/provider"
+	"github.com/canestack/terraform-provider-kiri/internal/fleetclient"
+	"github.com/canestack/terraform-provider-kiri/internal/nodeclient"
+	"github.com/canestack/terraform-provider-kiri/internal/provider"
 )
 
 func testProtoV6Factories() map[string]func() (tfprotov6.ProviderServer, error) {

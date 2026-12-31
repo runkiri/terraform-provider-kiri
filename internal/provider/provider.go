@@ -12,11 +12,11 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
-	"github.com/runkiri/terraform-provider-kiri/internal/fleetclient"
+	"github.com/canestack/terraform-provider-kiri/internal/fleetclient"
 )
 
 // Address is the canonical Terraform Registry address of the provider.
-const Address = "registry.terraform.io/runkiri/kiri"
+const Address = "registry.terraform.io/canestack/kiri"
 
 var _ provider.Provider = (*KiriProvider)(nil)
 

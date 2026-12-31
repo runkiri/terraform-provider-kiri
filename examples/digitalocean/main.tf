@@ -1,7 +1,7 @@
 terraform {
   required_providers {
     kiri = {
-      source  = "runkiri/kiri"
+      source  = "canestack/kiri"
       version = "~> 0.3.0"
     }
     digitalocean = {

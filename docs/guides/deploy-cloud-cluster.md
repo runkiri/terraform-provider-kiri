@@ -22,7 +22,7 @@ Scaling workers up or down edits `kiri_fleet_cluster.workers` in place; bumping 
 terraform {
   required_providers {
     kiri = {
-      source  = "runkiri/kiri"
+      source  = "canestack/kiri"
       version = "~> 0.3.0"
     }
     hcloud = {
@@ -95,7 +95,7 @@ output "k8s_api_host" {
 terraform {
   required_providers {
     kiri = {
-      source  = "runkiri/kiri"
+      source  = "canestack/kiri"
       version = "~> 0.3.0"
     }
     aws = {
@@ -174,7 +174,7 @@ output "k8s_api_host" {
 terraform {
   required_providers {
     kiri = {
-      source  = "runkiri/kiri"
+      source  = "canestack/kiri"
       version = "~> 0.3.0"
     }
     google = {
@@ -251,7 +251,7 @@ resource "kiri_fleet_cluster" "prod" {
 terraform {
   required_providers {
     kiri = {
-      source  = "runkiri/kiri"
+      source  = "canestack/kiri"
       version = "~> 0.3.0"
     }
     digitalocean = {
@@ -307,7 +307,7 @@ resource "kiri_fleet_cluster" "prod" {
 terraform {
   required_providers {
     kiri = {
-      source  = "runkiri/kiri"
+      source  = "canestack/kiri"
       version = "~> 0.3.0"
     }
     azurerm = {
@@ -382,7 +382,7 @@ resource "kiri_fleet_cluster" "prod" {
 terraform {
   required_providers {
     kiri = {
-      source  = "runkiri/kiri"
+      source  = "canestack/kiri"
       version = "~> 0.3.0"
     }
     proxmox = {

@@ -1,8 +1,8 @@
-# Terraform Provider for Kiri (`runkiri/kiri`)
+# Terraform Provider for Kiri (`canestack/kiri`)
 
 Official unified Terraform provider for **Kiri Linux**, **Kiri Fleet** (`kiri-fleetd`), and **Kiri Hive**: deploy local clusters, configure standalone nodes over mTLS `:7443`, generate cloud bootstrap user-data and in-place Linux host join cloud-init configs, manage multi-cloud HA Kubernetes clusters, and deploy multi-node Docker Compose stacks (**Kiri Hive**) with encrypted secrets and `kiri-edge` ingress across **Hetzner Cloud, AWS EC2, Google Cloud (GCP), DigitalOcean, Microsoft Azure, Proxmox VE, and bare metal**.
 
-- **Terraform Registry**: https://registry.terraform.io/providers/runkiri/kiri/latest
+- **Terraform Registry**: https://registry.terraform.io/providers/canestack/kiri/latest
 - **Kiri Linux**: https://os.runkiri.com
 - **Deploy Docs**: https://docs.runkiri.com/kiri-linux/deploy/
 
@@ -12,7 +12,7 @@ Official unified Terraform provider for **Kiri Linux**, **Kiri Fleet** (`kiri-fl
 terraform {
   required_providers {
     kiri = {
-      source  = "runkiri/kiri"
+      source  = "canestack/kiri"
       version = "~> 0.3.0"
     }
   }

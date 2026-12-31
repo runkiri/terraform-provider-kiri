@@ -7,7 +7,7 @@ description: |-
 
 # Local Clusters and Standalone Nodes
 
-You do not need a `kiri-fleetd` controller to use `runkiri/kiri`. Leave the `provider "kiri" {}` block empty to run local clusters or talk directly to nodes over mTLS `:7443`.
+You do not need a `kiri-fleetd` controller to use `canestack/kiri`. Leave the `provider "kiri" {}` block empty to run local clusters or talk directly to nodes over mTLS `:7443`.
 
 ## Local Cluster (`kiri_local_cluster`)
 
@@ -15,7 +15,7 @@ You do not need a `kiri-fleetd` controller to use `runkiri/kiri`. Leave the `pro
 terraform {
   required_providers {
     kiri = {
-      source  = "runkiri/kiri"
+      source  = "canestack/kiri"
       version = "~> 0.3.0"
     }
   }
@@ -50,7 +50,7 @@ output "mtls_endpoint" {
 terraform {
   required_providers {
     kiri = {
-      source  = "runkiri/kiri"
+      source  = "canestack/kiri"
       version = "~> 0.3.0"
     }
   }

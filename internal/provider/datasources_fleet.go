@@ -11,7 +11,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/datasource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
-	"github.com/runkiri/terraform-provider-kiri/internal/fleetclient"
+	"github.com/canestack/terraform-provider-kiri/internal/fleetclient"
 )
 
 // --- data.kiri_fleet ---

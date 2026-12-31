@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.3.1 (2026-12-31)
+
+### Changed
+- Migrated provider repository, Go module path, and Terraform Registry namespace from `runkiri/kiri` to `canestack/kiri` (`github.com/canestack/terraform-provider-kiri`).
+
 ## v0.3.0 (2026-12-31)
 
 Adds full **Kiri Hive** multi-node Docker Compose orchestration support and updates defaults and bootstrap helpers for **Kiri Linux `v0.4.0-alpha.3`** (hybrid Legacy BIOS + UEFI boot, in-place Linux host join, and A/B release bundles).

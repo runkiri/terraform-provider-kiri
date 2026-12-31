@@ -8,7 +8,7 @@ description: |-
 
 The official unified Terraform provider for the **Kiri** ecosystem.
 
-Today `runkiri/kiri` manages **Kiri Linux** everywhere without running manual CLI commands:
+Today `canestack/kiri` manages **Kiri Linux** everywhere without running manual CLI commands:
 
 - **Local clusters (`kiri_local_cluster`)**: create, scale, and destroy local Kiri Linux + Kubernetes clusters via `kirictl` (Docker, Kiri Runtime, OrbStack, or Podman).
 - **Cloud bootstrap user-data & in-place join (`data.kiri_node_userdata`, `kiri_fleet_token`)**: generate verified `kiri.*` user-data (`kv`, `toml`, `base64`), in-place Linux host join scripts (`join_command`, `cloud_init_join` for stock Ubuntu/Debian/Rocky VMs), and official Kiri Linux release image URLs (`cloud.raw.gz`, hybrid Legacy BIOS + UEFI ISO, A/B release bundle, manifest) for **Hetzner Cloud, AWS EC2, Google Cloud (GCP), DigitalOcean, Microsoft Azure, Proxmox VE, and bare metal**.
@@ -16,7 +16,7 @@ Today `runkiri/kiri` manages **Kiri Linux** everywhere without running manual CL
 - **Kiri Fleet & HA Kubernetes clusters (`kiri_fleet_*`)**: mint CA-pinned join tokens (`kiri_fleet_token`), wait for newly booted cloud VMs to enroll (`data.kiri_fleet_machines`), approve/revoke machines (`kiri_fleet_machine_approval`), push declarative TOML (`kiri_fleet_machine_config`), create/scale/upgrade/delete WireGuard-meshed HA k3s + embedded etcd clusters (`kiri_fleet_cluster`), export kubeconfigs (`data.kiri_fleet_cluster_kubeconfig`), and manage Team RBAC users (`kiri_fleet_user`).
 - **Kiri Hive multi-node Compose orchestration (`kiri_hive_*`)**: deploy, update, scale in place, and remove Docker Compose stacks (`kiri_hive`), manage AES-256-GCM encrypted external secrets (`kiri_hive_secret`), cordon/uncordon worker nodes (`kiri_hive_node_cordon`), wait for healthy worker heartbeats (`data.kiri_hive_nodes`), dry-run Compose rollouts (`data.kiri_hive_plan`), inspect live hives (`data.kiri_hive`), list secret metadata (`data.kiri_hive_secrets`), and read `kiri-edge` ingress routes (`data.kiri_hive_routes`).
 
-As Kiri Enterprise (hypervisor VMs, GPUs, vSAN, SDN), KiriFS storage, and Kiri Cloud ship, they will live under this same `runkiri/kiri` provider with optional configuration blocks.
+As Kiri Enterprise (hypervisor VMs, GPUs, vSAN, SDN), KiriFS storage, and Kiri Cloud ship, they will live under this same `canestack/kiri` provider with optional configuration blocks.
 
 ## Authentication
 

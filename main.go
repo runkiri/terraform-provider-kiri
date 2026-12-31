@@ -9,7 +9,7 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-framework/providerserver"
 
-	"github.com/runkiri/terraform-provider-kiri/internal/provider"
+	"github.com/canestack/terraform-provider-kiri/internal/provider"
 )
 
 // version is set by GoReleaser at build time.

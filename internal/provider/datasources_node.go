@@ -9,8 +9,8 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
-	"github.com/runkiri/terraform-provider-kiri/internal/fleetclient"
-	"github.com/runkiri/terraform-provider-kiri/internal/userdata"
+	"github.com/canestack/terraform-provider-kiri/internal/fleetclient"
+	"github.com/canestack/terraform-provider-kiri/internal/userdata"
 )
 
 // --- data.kiri_node_userdata ---

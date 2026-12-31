@@ -1,4 +1,4 @@
-module github.com/runkiri/terraform-provider-kiri
+module github.com/canestack/terraform-provider-kiri
 
 go 1.25.8
 

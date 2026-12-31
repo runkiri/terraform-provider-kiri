@@ -17,7 +17,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 
-	"github.com/runkiri/terraform-provider-kiri/internal/fleetclient"
+	"github.com/canestack/terraform-provider-kiri/internal/fleetclient"
 )
 
 type fakeHiveState struct {

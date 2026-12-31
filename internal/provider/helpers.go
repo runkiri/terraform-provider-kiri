@@ -10,7 +10,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
-	"github.com/runkiri/terraform-provider-kiri/internal/nodeclient"
+	"github.com/canestack/terraform-provider-kiri/internal/nodeclient"
 )
 
 func providerDataFrom(raw any, diags *diag.Diagnostics) *ProviderData {

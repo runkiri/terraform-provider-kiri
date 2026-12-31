@@ -29,7 +29,7 @@ The example below provisions a Hetzner Cloud firewall, three `cx23` workers (`ro
 terraform {
   required_providers {
     kiri = {
-      source  = "runkiri/kiri"
+      source  = "canestack/kiri"
       version = "~> 0.3.0"
     }
     hcloud = {
