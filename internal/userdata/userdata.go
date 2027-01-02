@@ -12,7 +12,7 @@ import (
 )
 
 // DefaultReleaseVersion is the latest Kiri Linux release used when no version is specified.
-const DefaultReleaseVersion = "v0.4.0-alpha.3"
+const DefaultReleaseVersion = "v0.4.0-alpha.4"
 
 const (
 	githubReleaseBase = "https://github.com/libracoder/kiri-linux/releases/download"

@@ -44,7 +44,7 @@ func (r *fleetUserResource) Metadata(_ context.Context, req resource.MetadataReq
 
 func (r *fleetUserResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "Manages a Team RBAC user API token in `kiri-fleetd` (`POST /api/v1/users`, `DELETE /api/v1/users/:id`). Requires an `admin` Fleet token.",
+		MarkdownDescription: "Manages a Team RBAC user API token (`POST /api/v1/users`, `DELETE /api/v1/users/:id`). Requires an `admin` Fleet token and a Kiri Enterprise controller licensed with the `sso` module.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Computed:            true,

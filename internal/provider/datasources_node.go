@@ -154,7 +154,7 @@ func (d *nodeUserdataDataSource) Schema(_ context.Context, _ datasource.SchemaRe
 			},
 			"vhd_url": schema.StringAttribute{
 				Computed:            true,
-				MarkdownDescription: "Kiri Linux Azure Gen2 `.vhd.gz` download URL (only published for releases that include an `-azure.vhd.gz` asset; not published in `v0.4.0-alpha.3`).",
+				MarkdownDescription: "Kiri Linux Azure Gen2 `.vhd.gz` download URL (only published for releases that include an `-azure.vhd.gz` asset; not published in `v0.4.0-alpha.4`).",
 			},
 			"checksums_url": schema.StringAttribute{
 				Computed:            true,

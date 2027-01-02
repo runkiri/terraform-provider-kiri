@@ -1,5 +1,5 @@
 data "kiri_node_userdata" "hetzner" {
-  version        = "v0.4.0-alpha.3"
+  version        = "v0.4.0-alpha.4"
   arch           = "arm64"
   fleet_url      = "https://fleet.example.com:8443"
   ca_fingerprint = var.fleet_ca_fingerprint

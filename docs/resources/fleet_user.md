@@ -3,12 +3,12 @@
 page_title: "kiri_fleet_user Resource - kiri"
 subcategory: ""
 description: |-
-  Manages a Team RBAC user API token in kiri-fleetd (POST /api/v1/users, DELETE /api/v1/users/:id). Requires an admin Fleet token.
+  Manages a Team RBAC user API token (POST /api/v1/users, DELETE /api/v1/users/:id). Requires an admin Fleet token and a Kiri Enterprise controller licensed with the sso module.
 ---
 
 # kiri_fleet_user (Resource)
 
-Manages a Team RBAC user API token in `kiri-fleetd` (`POST /api/v1/users`, `DELETE /api/v1/users/:id`). Requires an `admin` Fleet token.
+Manages a Team RBAC user API token (`POST /api/v1/users`, `DELETE /api/v1/users/:id`). Requires an `admin` Fleet token and a Kiri Enterprise controller licensed with the `sso` module.
 
 ## Example Usage
 

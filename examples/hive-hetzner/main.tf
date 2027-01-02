@@ -73,7 +73,7 @@ resource "hcloud_firewall" "hive" {
 resource "kiri_fleet_token" "db" {
   label           = "hetzner-hive-db"
   labels          = { provider = "hetzner", region = "eu", role = "db" }
-  install_version = "v0.4.0-alpha.3"
+  install_version = "v0.4.0-alpha.4"
   auto_approve    = true
   max_uses        = 1
   ttl_secs        = 3600
@@ -82,7 +82,7 @@ resource "kiri_fleet_token" "db" {
 resource "kiri_fleet_token" "app" {
   label           = "hetzner-hive-app"
   labels          = { provider = "hetzner", region = "eu", role = "app" }
-  install_version = "v0.4.0-alpha.3"
+  install_version = "v0.4.0-alpha.4"
   auto_approve    = true
   max_uses        = 2
   ttl_secs        = 3600

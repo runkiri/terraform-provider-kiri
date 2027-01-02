@@ -8,7 +8,7 @@ import (
 
 func TestRenderFormats(t *testing.T) {
 	r := Render(Params{
-		Version:       "0.4.0-alpha.3", // leading "v" should be normalized automatically
+		Version:       "0.4.0-alpha.4", // leading "v" should be normalized automatically
 		FleetURL:      "https://fleet.example.com:8443",
 		CAFingerprint: strings.Repeat("a", 64),
 		JoinToken:     "kjt_secret123",
@@ -49,8 +49,8 @@ func TestRenderFormats(t *testing.T) {
 	}
 
 	for _, want := range []string{
-		"tmp=$(mktemp) && trap 'rm -f \"$tmp\"' EXIT && curl -fsSL 'https://raw.githubusercontent.com/libracoder/kiri-linux/v0.4.0-alpha.3/scripts/install.sh' -o \"$tmp\" && sudo sh \"$tmp\" join",
-		"--version 'v0.4.0-alpha.3'",
+		"tmp=$(mktemp) && trap 'rm -f \"$tmp\"' EXIT && curl -fsSL 'https://raw.githubusercontent.com/libracoder/kiri-linux/v0.4.0-alpha.4/scripts/install.sh' -o \"$tmp\" && sudo sh \"$tmp\" join",
+		"--version 'v0.4.0-alpha.4'",
 		"--fleet 'https://fleet.example.com:8443'",
 		"--ca-fp '" + strings.Repeat("a", 64) + "'",
 		"--join 'kjt_secret123'",
@@ -88,23 +88,23 @@ func TestRenderShellQuotingAndControlCharSafety(t *testing.T) {
 }
 
 func TestArtifacts(t *testing.T) {
-	arm := Artifacts("0.4.0-alpha.3", "arm64")
-	if arm.Version != "v0.4.0-alpha.3" || arm.Arch != "aarch64" {
-		t.Fatalf("expected v0.4.0-alpha.3 / aarch64, got %+v", arm)
+	arm := Artifacts("0.4.0-alpha.4", "arm64")
+	if arm.Version != "v0.4.0-alpha.4" || arm.Arch != "aarch64" {
+		t.Fatalf("expected v0.4.0-alpha.4 / aarch64, got %+v", arm)
 	}
-	if !strings.HasSuffix(arm.CloudRawGzURL, "/v0.4.0-alpha.3/kiri-linux-v0.4.0-alpha.3-aarch64-cloud.raw.gz") {
+	if !strings.HasSuffix(arm.CloudRawGzURL, "/v0.4.0-alpha.4/kiri-linux-v0.4.0-alpha.4-aarch64-cloud.raw.gz") {
 		t.Fatalf("unexpected cloud url: %s", arm.CloudRawGzURL)
 	}
-	if !strings.HasSuffix(arm.ISOURL, "/v0.4.0-alpha.3/kiri-linux-v0.4.0-alpha.3-aarch64.iso") {
+	if !strings.HasSuffix(arm.ISOURL, "/v0.4.0-alpha.4/kiri-linux-v0.4.0-alpha.4-aarch64.iso") {
 		t.Fatalf("unexpected iso url: %s", arm.ISOURL)
 	}
-	if !strings.HasSuffix(arm.BundleURL, "/v0.4.0-alpha.3/kiri-linux-v0.4.0-alpha.3-aarch64-bundle.tar.gz") {
+	if !strings.HasSuffix(arm.BundleURL, "/v0.4.0-alpha.4/kiri-linux-v0.4.0-alpha.4-aarch64-bundle.tar.gz") {
 		t.Fatalf("unexpected bundle url: %s", arm.BundleURL)
 	}
-	if !strings.HasSuffix(arm.ManifestURL, "/v0.4.0-alpha.3/kiri-linux-v0.4.0-alpha.3-aarch64-manifest.json") {
+	if !strings.HasSuffix(arm.ManifestURL, "/v0.4.0-alpha.4/kiri-linux-v0.4.0-alpha.4-aarch64-manifest.json") {
 		t.Fatalf("unexpected manifest url: %s", arm.ManifestURL)
 	}
-	if arm.InstallScriptURL != "https://raw.githubusercontent.com/libracoder/kiri-linux/v0.4.0-alpha.3/scripts/install.sh" {
+	if arm.InstallScriptURL != "https://raw.githubusercontent.com/libracoder/kiri-linux/v0.4.0-alpha.4/scripts/install.sh" {
 		t.Fatalf("unexpected install script url: %s", arm.InstallScriptURL)
 	}
 
@@ -112,7 +112,7 @@ func TestArtifacts(t *testing.T) {
 	if def.Version != DefaultReleaseVersion || def.Arch != "x86_64" {
 		t.Fatalf("unexpected defaults: %+v", def)
 	}
-	if def.Version != "v0.4.0-alpha.3" {
-		t.Fatalf("expected default version v0.4.0-alpha.3, got %s", def.Version)
+	if def.Version != "v0.4.0-alpha.4" {
+		t.Fatalf("expected default version v0.4.0-alpha.4, got %s", def.Version)
 	}
 }

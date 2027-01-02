@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.3.2 (2027-01-02)
+
+### Changed
+- Bumped default Kiri Linux release version from `v0.4.0-alpha.3` to `v0.4.0-alpha.4` across `internal/userdata`, examples, and Registry docs (preserving existing `kiri_fleet_token` state with zero plan diff on upgrade).
+- Clarified `kiri_fleet_user` documentation to reflect that Team RBAC (`/api/v1/users`) requires a Kiri Enterprise controller licensed with the `sso` module.
+
 ## v0.3.1 (2026-12-31)
 
 ### Changed

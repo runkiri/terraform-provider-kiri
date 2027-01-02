@@ -7,7 +7,7 @@ description: |-
 
 # Deploy Multi-Node Docker Compose Stacks with Kiri Hive
 
-**Kiri Hive** (shipped in Kiri Linux `v0.4.0-alpha.3`) turns any set of Kiri Fleet machines into a multi-node Docker Compose orchestrator with:
+**Kiri Hive** (shipped in Kiri Linux `v0.4.0-alpha.4`) turns any set of Kiri Fleet machines into a multi-node Docker Compose orchestrator with:
 
 - Zero Kubernetes required (or run alongside Kubernetes on the same Fleet)
 - Automatic WireGuard mesh networking (`kiri-wg0` UDP `51821` on in-place Ubuntu/Debian joins, `wg0` UDP `51820` on immutable Kiri Linux OS)
@@ -19,7 +19,7 @@ description: |-
 ## Two Ways to Provision Worker Nodes
 
 1. **Path A (Fastest, zero custom OS image):** Provision stock `ubuntu-24.04` (or Debian/Rocky) VMs and pass `user_data = kiri_fleet_token.<name>.cloud_init_join`. Cloud-init runs `install.sh join` and enrolls each server into `kiri-fleetd` in place without wiping the disk.
-2. **Path B (Full immutable Kiri Linux OS):** Boot the hybrid Legacy BIOS + UEFI `kiri-linux-v0.4.0-alpha.3-<arch>-cloud.raw.gz` image and pass `user_data = kiri_fleet_token.<name>.user_data` (or `user_data_base64` on Azure).
+2. **Path B (Full immutable Kiri Linux OS):** Boot the hybrid Legacy BIOS + UEFI `kiri-linux-v0.4.0-alpha.4-<arch>-cloud.raw.gz` image and pass `user_data = kiri_fleet_token.<name>.user_data` (or `user_data_base64` on Azure).
 
 ## End-to-End 3-Node Hetzner Example
 

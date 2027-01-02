@@ -30,7 +30,7 @@ resource "kiri_fleet_token" "hetzner" {
 - `auto_approve` (Boolean) Automatically approve machines joining with this token so cloud autoscaling / Terraform works without manual pairing approval. Defaults to `true`.
 - `endpoint` (String) Optional WireGuard `kiri.endpoint` (`ip:port`) embedded into rendered `user_data`.
 - `hostname` (String) Optional static `kiri.hostname` embedded into rendered `user_data`.
-- `install_version` (String) Optional Kiri Linux release tag pinned by `join_command` and `cloud_init_join`. Defaults to `v0.4.0-alpha.3` when omitted without modifying existing state on provider upgrades.
+- `install_version` (String) Optional Kiri Linux release tag pinned by `join_command` and `cloud_init_join`. Defaults to `v0.4.0-alpha.4` when omitted without modifying existing state on provider upgrades.
 - `label` (String) Human-readable label describing what uses this token (for example `hetzner-prod`).
 - `labels` (Map of String) Key-value labels automatically attached to machines joining with this token (and embedded into rendered `user_data`).
 - `lan_iface` (String) Optional `kiri.lan_iface` embedded into rendered `user_data`.

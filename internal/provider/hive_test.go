@@ -777,7 +777,7 @@ resource "kiri_fleet_token" "minimal" {
 resource "kiri_fleet_token" "minimal" {
   label           = "minimal"
   endpoint        = "203.0.113.10:51820"
-  install_version = "v0.4.0-alpha.4"
+  install_version = "v0.4.0-alpha.5"
 }
 `,
 				ConfigPlanChecks: resource.ConfigPlanChecks{
@@ -786,7 +786,7 @@ resource "kiri_fleet_token" "minimal" {
 					},
 				},
 				Check: resource.ComposeAggregateTestCheckFunc(
-					resource.TestCheckResourceAttr("kiri_fleet_token.minimal", "install_version", "v0.4.0-alpha.4"),
+					resource.TestCheckResourceAttr("kiri_fleet_token.minimal", "install_version", "v0.4.0-alpha.5"),
 					resource.TestCheckResourceAttrWith("kiri_fleet_token.minimal", "user_data", func(v string) error {
 						if v != initialUserData {
 							return fmt.Errorf("user_data changed when only install_version changed: got %q want %q", v, initialUserData)
